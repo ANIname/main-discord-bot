@@ -32,3 +32,22 @@ jobs:
           VER=$(grep '^version:' addon/config.yaml | tr -d '"' | awk '{print $2}')
           docker build -f addon/Dockerfile -t $IMG:$VER -t $IMG:latest .
           docker push $IMG:$VER && docker push $IMG:latest
+  deploy:
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production   # в настройках репозитория можно включить ручное подтверждение
+    concurrency: deploy-main-bot
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install websockets
+      - run: python addon/deploy.py
+        env:
+          HA_URL: ${{ secrets.HA_URL }}
+          HA_TOKEN: ${{ secrets.HA_TOKEN }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GUILD_ID: ${{ vars.GUILD_ID }}
+          WELCOME_CHANNEL_ID: ${{ vars.WELCOME_CHANNEL_ID }}
+          RULES_CHANNEL_ID: ${{ vars.RULES_CHANNEL_ID }}
+          ADDON_VERSION: "0.1.0"  # = version в addon/config.yaml; поднимать вместе

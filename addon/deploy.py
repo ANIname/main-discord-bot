@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Деплой аддона на Home Assistant из CI через websocket-команду supervisor/api.
+Секреты берутся из окружения CI (GitHub Secrets), в логи не печатаются.
+Нужно: HA_URL (адрес HA, доступный из интернета), HA_TOKEN (долгоживущий токен админа),
+DISCORD_TOKEN, ANTHROPIC_API_KEY, GUILD_ID, WELCOME_CHANNEL_ID, RULES_CHANNEL_ID, ADDON_VERSION."""
+import asyncio, json, os, sys, time
+import websockets
+
+REPO = "https://github.com/ANIname/main-discord-bot"
+SUFFIX = "main_discord_bot"
+
+
+class Ha:
+    def __init__(self, ws):
+        self.ws, self.n = ws, 0
+
+    async def call(self, endpoint, method="get", data=None):
+        self.n += 1
+        msg = {"id": self.n, "type": "supervisor/api", "endpoint": endpoint, "method": method}
+        if data is not None:
+            msg["data"] = data
+        await self.ws.send(json.dumps(msg))
+        while True:
+            r = json.loads(await self.ws.recv())
+            if r.get("id") == self.n:
+                if not r.get("success"):
+                    raise SystemExit(f"{method} {endpoint}: {r.get('error', {}).get('message', r)}")
+                return r.get("result")
+
+
+async def find(ha):
+    res = await ha.call("/addons")
+    return next((a for a in res["addons"] if a["slug"].endswith("_" + SUFFIX)), None)
+
+
+async def main():
+    url = os.environ["HA_URL"].rstrip("/").replace("https://", "wss://").replace("http://", "ws://")
+    async with websockets.connect(url + "/api/websocket", max_size=None) as ws:
+        await ws.recv()
+        await ws.send(json.dumps({"type": "auth", "access_token": os.environ["HA_TOKEN"]}))
+        if json.loads(await ws.recv()).get("type") != "auth_ok":
+            raise SystemExit("HA отклонил токен")
+        ha = Ha(ws)
+        # 1. Репозиторий аддонов (идемпотентно) и обновление каталога
+        repos = await ha.call("/store/repositories")
+        if not any(r.get("source") == REPO for r in repos):
+            await ha.call("/store/repositories", "post", {"repository": REPO})
+        await ha.call("/store/reload", "post")
+        # 2. Установка или обновление до нужной версии (ждём, пока образ появится в каталоге)
+        want = os.environ["ADDON_VERSION"]
+        for _ in range(30):
+            a = await find(ha)
+            if a and a["version_latest"] == want:
+                break
+            await ha.call("/store/reload", "post")
+            time.sleep(10)
+        else:
+            raise SystemExit(f"в каталоге нет версии {want}")
+        slug = a["slug"]
+        if not a["installed"]:
+            await ha.call(f"/store/addons/{slug}/install", "post")
+        elif a["version"] != want:
+            await ha.call(f"/store/addons/{slug}/update", "post")
+        # 3. Настройки из секретов CI и перезапуск
+        e = os.environ
+        options = {
+            "discord_token": e["DISCORD_TOKEN"],
+            "guild_id": e["GUILD_ID"],
+            "welcome_channel_id": e.get("WELCOME_CHANNEL_ID", ""),
+            "rules_channel_id": e.get("RULES_CHANNEL_ID", ""),
+            "anthropic_api_key": e.get("ANTHROPIC_API_KEY", ""),
+            "haiku_model": "claude-haiku-5-5",
+        }
+        await ha.call(f"/addons/{slug}/options", "post", {"options": options})
+        await ha.call(f"/addons/{slug}/restart", "post")
+        await asyncio.sleep(15)
+        info = await ha.call(f"/addons/{slug}/info")
+        print("состояние:", info["state"], "версия:", info["version"])
+        if info["state"] != "started":
+            sys.exit("аддон не запустился: смотрите лог аддона в HA")
+
+
+asyncio.run(main())
