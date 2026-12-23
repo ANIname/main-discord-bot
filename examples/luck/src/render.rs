@@ -58,6 +58,14 @@ pub fn result_embed(r: &PlayResult, mention: &str) -> Embed {
     }
 }
 
+/// Минималистичный режим: одна строка на партию (для шумных каналов).
+pub fn minimal_line(r: &PlayResult, mention: &str) -> String {
+    let icon = if r.outcome.tier == crate::outcome::Tier::Jackpot { "👑" } else if r.outcome.win { "🍀" } else { "💥" };
+    let a = &r.applied;
+    let up = if level_for(a.after.xp) > level_for(a.before.xp) { " · 🆙" } else { "" };
+    format!("{icon} **{}** · {} · {} · ур. {}{up}", sign(a.tx.delta_applied), r.story.replace(PLAYER, mention), a.after.points, a.after.level())
+}
+
 pub fn profile_embed(p: &Profile, mention: &str) -> Embed {
     let (done, need) = p.level_progress();
     Embed {
