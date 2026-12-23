@@ -6,6 +6,7 @@ mod config;
 mod db;
 mod i18n;
 mod purge;
+mod rest;
 mod rps;
 
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ use luck::ledger::{Ledger, LedgerError};
 use luck::prompt::Lang;
 use luck::render::{Embed, leaderboard_embed, profile_embed, result_embed};
 use luck::story::HaikuTeller;
+use rest::{Rest, RestingTeller};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use serenity::all::*;
@@ -26,7 +28,7 @@ use serenity::async_trait;
 use announce::{Joiner, Poster, RulesAction, SendError};
 use db::Store;
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -84,7 +86,8 @@ impl Poster for Discord {
 
 struct Handler {
     store: Store,
-    game: Arc<Game<Store, HaikuTeller>>,
+    game: Arc<Game<Store, RestingTeller>>,
+    rest: Rest,
     guild: GuildId,
     welcome_channel: Option<u64>,
     rules_channel: Option<u64>,
@@ -160,6 +163,10 @@ impl Handler {
             "luck" => {
                 let input = PlayInput { user_id: me, interaction_id: cmd.id.to_string(), lang: lang_of(&cmd.locale), now: now() };
                 let mut rng = StdRng::from_os_rng();
+                if self.rest.is_resting(now()) {
+                    let text = rest::tired_message(input.lang, &mut rng);
+                    return reply(EditInteractionResponse::new().content(text)).await.map_err(Into::into);
+                }
                 match self.game.play(input, &mut rng).await {
                     Ok(r) => reply(EditInteractionResponse::new().embed(to_embed(&result_embed(&r, &mention)))).await?,
                     Err(LedgerError::Cooldown(s)) => {
@@ -437,6 +444,7 @@ impl Handler {
         Arc::new(Handler {
             store: self.store.clone(),
             game: self.game.clone(),
+            rest: self.rest.clone(),
             guild: self.guild,
             welcome_channel: self.welcome_channel,
             rules_channel: self.rules_channel,
@@ -450,7 +458,11 @@ async fn main() -> Result<()> {
     let cfg = config::load()?;
     tracing::info!("{cfg:?}");
     let store = Store::open(&cfg.db_path)?;
-    let teller = cfg.anthropic_key.clone().map(|k| HaikuTeller::new(k, cfg.haiku_model.clone()));
+    let rest = Rest::default();
+    let teller = cfg
+        .anthropic_key
+        .clone()
+        .map(|k| RestingTeller { inner: HaikuTeller::new(k, cfg.haiku_model.clone()), rest: rest.clone() });
     tracing::info!("рассказчик: {}", if teller.is_some() { "Claude Haiku" } else { "запасные шаблоны (нет ключа)" });
     let game = Arc::new(Game::new(store.clone(), teller));
     // Минимум интентов: сообщения не читаем. GUILD_MEMBERS привилегированный (нужен для приветствий).
@@ -458,7 +470,7 @@ async fn main() -> Result<()> {
     if cfg.welcome_channel.is_some() {
         intents |= GatewayIntents::GUILD_MEMBERS;
     }
-    let handler = Handler { store, game, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel };
+    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();
     tokio::spawn(async move {
