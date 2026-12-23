@@ -49,6 +49,9 @@ async def main():
         if json.loads(await ws.recv()).get("type") != "auth_ok":
             raise SystemExit("HA отклонил токен")
         ha = Ha(ws)
+        # Закрытый пакет ghcr: Supervisor тянет образ с токеном (read:packages). Для публичного пакета не нужно.
+        if os.environ.get("GHCR_USER") and os.environ.get("GHCR_TOKEN"):
+            await ha.call("/docker/registries", "post", {"ghcr.io": {"username": os.environ["GHCR_USER"], "password": os.environ["GHCR_TOKEN"]}})
         # 1. Репозиторий аддонов (идемпотентно) и обновление каталога
         repos = await ha.call("/store/repositories")
         if not any(r.get("source") == REPO for r in repos):
