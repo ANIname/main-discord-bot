@@ -8,6 +8,8 @@ description = "Main-бот: Удача, камень-ножницы-бумага
 [dependencies]
 luck = { path = "../examples/luck" }
 ha-bridge = { path = "../examples/ha-bridge" }
+linked-roles-example = { path = "../examples/linked-roles" }
+axum = "0.8"
 serenity = { version = "0.12", default-features = false, features = ["client", "gateway", "model", "http", "rustls_backend", "utils", "builder"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

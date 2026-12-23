@@ -104,11 +104,26 @@ async def main():
             "rules_channel_id": e.get("RULES_CHANNEL_ID", ""),
             "anthropic_api_key": e.get("ANTHROPIC_API_KEY", ""),
             "haiku_model": "claude-haiku-5-5",
+            # Linked Roles: пустое значение = выключено
+            "lr_application_id": e.get("LR_APPLICATION_ID", ""),
+            "lr_client_secret": e.get("LR_CLIENT_SECRET", ""),
+            "lr_public_url": e.get("LR_PUBLIC_URL", ""),
         }
         await ha.call(f"/addons/{slug}/options", "post", {"options": options})
-        await ha.call(f"/addons/{slug}/restart", "post")
-        await asyncio.sleep(15)
-        info = await ha.call(f"/addons/{slug}/info")
+        # После update Supervisor сам перезапускает аддон; наш restart в этот момент получает unknown_error (гонка).
+        # Это не сбой деплоя: повторяем с паузой, затем ждём состояния started опросом.
+        for attempt in range(3):
+            try:
+                await ha.call(f"/addons/{slug}/restart", "post")
+                break
+            except RuntimeError as err:
+                print(f"предупреждение: restart, попытка {attempt + 1}/3: {err}")
+                await asyncio.sleep(20)
+        for _ in range(12):
+            await asyncio.sleep(10)
+            info = await ha.call(f"/addons/{slug}/info")
+            if info["state"] == "started":
+                break
         print("состояние:", info["state"], "версия:", info["version"])
         if info["state"] != "started":
             sys.exit("аддон не запустился: смотрите лог аддона в HA")

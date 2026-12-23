@@ -4,6 +4,7 @@ WORKDIR /src
 COPY bot ./bot
 COPY examples/luck ./examples/luck
 COPY examples/ha-bridge ./examples/ha-bridge
+COPY examples/linked-roles ./examples/linked-roles
 RUN cd bot && cargo build --release --locked
 
 FROM debian:bookworm-slim
