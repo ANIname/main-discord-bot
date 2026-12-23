@@ -28,6 +28,13 @@ class Ha:
                 return r.get("result")
 
 
+async def soft(ha, endpoint):
+    try:
+        await ha.call(endpoint, "post")
+    except RuntimeError as e:
+        print("предупреждение (продолжаем ждать):", e)
+
+
 async def find(ha):
     """Ищем в каталоге магазина (/store): /addons показывает только УСТАНОВЛЕННЫЕ аддоны."""
     res = await ha.call("/store")
@@ -76,10 +83,18 @@ async def main():
             repos = [r.get("source") for r in await ha.call("/store/repositories")]
             raise SystemExit(f"в каталоге нет версии {want}; найдено: {seen}; репозитории: {repos}")
         slug = a["slug"]
+        # Установка и обновление тянут образ дольше таймаута websocket: ошибку игнорируем и ждём результат опросом.
         if not a.get("installed"):
-            await ha.call(f"/store/addons/{slug}/install", "post")
+            await soft(ha, f"/store/addons/{slug}/install")
         elif a.get("current") != want:
-            await ha.call(f"/store/addons/{slug}/update", "post")
+            await soft(ha, f"/store/addons/{slug}/update")
+        for _ in range(30):
+            info = await ha.call(f"/addons/{slug}/info")
+            if info["version"] == want:
+                break
+            await asyncio.sleep(10)
+        else:
+            raise SystemExit(f"аддон не дошёл до версии {want}: смотрите журнал Supervisor в HA")
         # 3. Настройки из секретов CI и перезапуск
         e = os.environ
         options = {
