@@ -62,9 +62,53 @@ impl Lang {
     pub fn from_discord(locale: &str) -> Lang {
         match locale.split('-').next().unwrap_or("") {
             "uk" => Lang::Uk,
-            "en" => Lang::En,
-            _ => Lang::Ru,
+            "ru" => Lang::Ru,
+            // Для остальных языков фиксированные тексты на английском; историю Haiku пишет на языке пользователя.
+            _ => Lang::En,
         }
+    }
+}
+
+/// Название языка пользователя (для подсказки Haiku) по `interaction.locale` Discord.
+pub fn language_name(locale: &str) -> &'static str {
+    match locale {
+        "zh-CN" => return "китайский (упрощённый)",
+        "zh-TW" => return "китайский (традиционный)",
+        "pt-BR" => return "бразильский португальский",
+        "es-419" => return "латиноамериканский испанский",
+        "en-GB" | "en-US" => return "английский",
+        _ => {}
+    }
+    match locale.split('-').next().unwrap_or("") {
+        "ru" => "русский",
+        "uk" => "украинский",
+        "en" => "английский",
+        "id" => "индонезийский",
+        "da" => "датский",
+        "de" => "немецкий",
+        "es" => "испанский",
+        "fr" => "французский",
+        "hr" => "хорватский",
+        "it" => "итальянский",
+        "lt" => "литовский",
+        "hu" => "венгерский",
+        "nl" => "нидерландский",
+        "no" => "норвежский",
+        "pl" => "польский",
+        "pt" => "португальский",
+        "ro" => "румынский",
+        "fi" => "финский",
+        "sv" => "шведский",
+        "vi" => "вьетнамский",
+        "tr" => "турецкий",
+        "cs" => "чешский",
+        "el" => "греческий",
+        "bg" => "болгарский",
+        "hi" => "хинди",
+        "th" => "тайский",
+        "ja" => "японский",
+        "ko" => "корейский",
+        _ => "английский",
     }
 }
 
@@ -76,6 +120,8 @@ pub const THEMES: [&str; 12] = [
 pub struct StoryRequest<'a> {
     pub outcome: Outcome,
     pub lang: Lang,
+    /// Язык истории по-русски («немецкий»); для ru/uk/en совпадает с `lang.name()`.
+    pub language: &'a str,
     pub theme: &'a str,
     /// Последние истории этого сервера (наш же вывод, не ввод игрока).
     pub recent: &'a [String],
@@ -87,7 +133,7 @@ pub fn user_message(r: &StoryRequest) -> String {
         "Исход: игрок {verdict}.\nМасштаб: {}.\nТема: {}.\nЯзык: {}.\n",
         r.outcome.tier.hint_ru(),
         r.theme,
-        r.lang.name()
+        r.language
     );
     if !r.recent.is_empty() {
         m.push_str("Уже было (не повторять):\n");
