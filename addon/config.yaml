@@ -1,5 +1,5 @@
 name: Main Discord Bot
-version: "0.4.1"
+version: "0.4.2"
 slug: main_discord_bot
 description: "Main-бот Discord на Rust: Удача на Claude Haiku, камень-ножницы-бумага, рейтинг, правила и приветствия ru/uk/en, массовое удаление"
 url: https://github.com/ANIname/main-discord-bot
