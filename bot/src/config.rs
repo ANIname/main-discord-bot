@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 pub struct Config {
+    /// Мост с Home Assistant: включается, когда задан `bridge_events_channel_id`.
+    pub bridge: Option<ha_bridge::config::BridgeConfig>,
     pub token: String,
     pub guild: u64,
     pub welcome_channel: Option<u64>,
@@ -48,7 +50,14 @@ pub fn load() -> Result<Config> {
     let db_path = pick(&opts, "db_path").map(PathBuf::from).unwrap_or_else(|| {
         if std::path::Path::new("/data").is_dir() { "/data/main-bot.sqlite3".into() } else { "main-bot.sqlite3".into() }
     });
+    let bridge = if pick(&opts, "bridge_events_channel_id").is_some() {
+        // Те же имена, что у переменных окружения, только в нижнем регистре (опции аддона).
+        Some(ha_bridge::config::BridgeConfig::from_lookup(guild, |k| pick(&opts, &k.to_lowercase())).map_err(anyhow::Error::msg)?)
+    } else {
+        None
+    };
     Ok(Config {
+        bridge,
         token,
         guild,
         welcome_channel: id(&opts, "welcome_channel_id")?,
