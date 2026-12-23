@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Activity: пример</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: #1e1f22; color: #f2f3f5; }
+      main { max-width: 480px; margin: 0 auto; padding: 24px; }
+      button { font-size: 1.4rem; padding: 16px 32px; border: 0; border-radius: 12px; background: #5865f2; color: #fff; cursor: pointer; }
+      button:disabled { opacity: .5; cursor: default; }
+      li { padding: 6px 0; } #status { color: #949ba4; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Общий счётчик</h1>
+      <p id="status">Подключаюсь…</p>
+      <button id="poke" disabled>Тык!</button>
+      <h2>Всего: <span id="total">0</span></h2>
+      <ol id="players"></ol>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

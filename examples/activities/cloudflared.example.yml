@@ -1,0 +1,7 @@
+# Пример туннеля с Pi. Имя туннеля и домен подставь свои; credentials-file не коммитить.
+tunnel: activity-example
+credentials-file: /etc/cloudflared/activity-example.json
+ingress:
+  - hostname: activity.example.com
+    service: http://127.0.0.1:8080   # Rust-сервер слушает только localhost
+  - service: http_status:404
