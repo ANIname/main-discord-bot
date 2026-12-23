@@ -35,7 +35,7 @@ pub fn validate(raw: &str) -> Result<String, StoryError> {
     let s = raw.trim();
     let n = s.chars().count();
     if n < 40 { return Err(StoryError::Invalid("короче 40 символов")); }
-    if n > 280 { return Err(StoryError::Invalid("длиннее 280 символов")); }
+    if n > 420 { return Err(StoryError::Invalid("длиннее 420 символов")); }
     if !s.contains(PLAYER) { return Err(StoryError::Invalid("нет {player}")); }
     if s.matches('{').count() != s.matches(PLAYER).count() || s.matches('}').count() != s.matches(PLAYER).count() {
         return Err(StoryError::Invalid("посторонние фигурные скобки"));
@@ -95,7 +95,7 @@ impl HaikuTeller {
     pub fn request_body(&self, req: &StoryRequest<'_>) -> Value {
         json!({
             "model": self.model,
-            "max_tokens": 300,
+            "max_tokens": 500,
             "temperature": 1.0,
             // Статичный системный промпт помечен для кэширования.
             "system": [{ "type": "text", "text": prompt::SYSTEM, "cache_control": { "type": "ephemeral" } }],
@@ -274,7 +274,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn slow_or_garbage_model_falls_back() {
-        let req = StoryRequest { outcome: Outcome { win: true, tier: Tier::Small, points: 50 }, lang: Lang::Ru, language: "русский", theme: "кухня", recent: &[] };
+        let req = StoryRequest { outcome: Outcome { win: true, tier: Tier::Small, points: 50 }, lang: Lang::Ru, language: "русский", theme: "кухня", twist: "кот-аудитор", recent: &[] };
         let mut rng = StdRng::seed_from_u64(4);
         let a = generate(Some(&Slow), &req, Duration::from_secs(2), &mut rng).await;
         let b = generate(Some(&Garbage), &req, Duration::from_secs(2), &mut rng).await;
@@ -286,7 +286,7 @@ mod tests {
     fn request_has_forced_tool_and_no_user_input() {
         let t = HaikuTeller::new("k".into(), None);
         let recent = vec!["{player} что-то сделал".to_owned()];
-        let req = StoryRequest { outcome: Outcome { win: false, tier: Tier::Big, points: 400 }, lang: Lang::En, language: "английский", theme: "космос", recent: &recent };
+        let req = StoryRequest { outcome: Outcome { win: false, tier: Tier::Big, points: 400 }, lang: Lang::En, language: "английский", theme: "космос", twist: "часы, идущие в сторону", recent: &recent };
         let body = t.request_body(&req);
         assert_eq!(body["tool_choice"]["name"], "tell_story");
         let m = body["messages"][0]["content"].as_str().unwrap();
