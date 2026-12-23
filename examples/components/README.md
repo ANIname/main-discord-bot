@@ -13,6 +13,8 @@ cargo run --bin preview top      # только экраны, чьё имя на
 DISCORD_TOKEN=… GUILD_ID=… cargo run --release --bin bot   # живой бот (тестовый сервер)
 ```
 
+Схематичный просмотр без токена: откройте `viewer/index.html` в браузере (перегенерация: `cargo run -q --bin preview` → `viewer/screens.json`, затем подстановка в `viewer/template.html`).
+
 Любой JSON из `preview` можно вставить в конструктор сообщений (например discord.builders) и увидеть вживую. Команды на сервере: `/luck /top /rules /showcase /poll /rps @user /purge N`.
 
 ## Что показано (каждая «фишка» — отдельный экран, выбирайте)
