@@ -1,6 +1,7 @@
 //! Ядро моста Discord ↔ Home Assistant без сети: контракт, политики, учёт голоса, статистика.
 //! Всё, что решает «можно ли», живёт здесь и покрыто тестами; `main.rs` только соединяет с Discord и MQTT.
 
+pub mod bridge;
 pub mod config;
 pub mod contract;
 pub mod policy;

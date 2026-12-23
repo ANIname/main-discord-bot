@@ -2,6 +2,7 @@
 //! Архитектура и решения: docs/discord/ в репозитории HomeAssistant (ветка suvorov).
 
 mod announce;
+mod busy;
 mod config;
 mod daily;
 mod db;
@@ -20,7 +21,8 @@ use anyhow::Result;
 use luck::game::{Game, PlayInput};
 use luck::ledger::{Ledger, LedgerError};
 use luck::prompt::Lang;
-use luck::render::{Embed, leaderboard_embed, profile_embed, result_embed};
+use luck::render::{Embed, leaderboard_embed, minimal_line};
+use luck::{card, v2};
 use luck::story::HaikuTeller;
 use rest::{Rest, RestingTeller};
 use rand::SeedableRng;
@@ -30,6 +32,7 @@ use serenity::async_trait;
 
 use announce::{Joiner, Poster, RulesAction, SendError};
 use db::Store;
+use ha_bridge::bridge::Bridge;
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -95,6 +98,8 @@ struct Handler {
     welcome_channel: Option<u64>,
     rules_channel: Option<u64>,
     daily_started: Arc<std::sync::atomic::AtomicBool>,
+    busy: busy::Busy,
+    bridge: Option<Arc<Bridge>>,
 }
 
 fn to_embed(e: &Embed) -> CreateEmbed {
@@ -107,6 +112,20 @@ fn to_embed(e: &Embed) -> CreateEmbed {
         c = c.field(&f.name, &f.value, f.inline);
     }
     c
+}
+
+/// Components V2 в serenity 0.12 нет как билдера: отправляем сырой JSON в редактирование ответа на interaction.
+/// Если есть файл, перечисляем его в `attachments`, иначе Discord его не прикрепит.
+async fn send_v2(http: &Http, token: &str, mut msg: serde_json::Value, files: Vec<CreateAttachment>) -> Result<()> {
+    if !files.is_empty() {
+        msg["attachments"] = serde_json::json!([{ "id": 0, "filename": "card.png" }]);
+    }
+    http.edit_original_interaction_response(token, &msg, files).await?;
+    Ok(())
+}
+
+fn cooldown_text(l: Lang, secs: u64) -> String {
+    format!("⏳ {} {secs} {}", tr(l, "Подожди ещё", "Зачекай ще", "Wait another"), tr(l, "с.", "с.", "s."))
 }
 
 fn can(perms: Option<Permissions>, need: Permissions) -> bool {
@@ -126,7 +145,10 @@ fn tr<'a>(l: Lang, ru: &'a str, uk: &'a str, en: &'a str) -> &'a str {
     }
 }
 
-const KNOWN_COMMANDS: [&str; 8] = ["luck", "profile", "top", "rps", "rules", "purge", "server", PROFILE_MENU];
+const KNOWN_COMMANDS: [&str; 9] = ["luck", "profile", "top", "rps", "rules", "purge", "server", PROFILE_MENU, HOME];
+
+/// Команда моста с Home Assistant; регистрируется, только если мост настроен.
+const HOME: &str = "home";
 
 /// Пункт контекстного меню «Приложения → Профиль игрока» на участнике.
 const PROFILE_MENU: &str = "Player profile";
@@ -255,6 +277,16 @@ impl Handler {
             .await?;
             return Ok(());
         }
+        if cmd.data.name == HOME {
+            // Мост сам отвечает (status сразу, scene через defer и ожидание Home Assistant).
+            match &self.bridge {
+                Some(b) => b.on_command(ctx, cmd).await,
+                None => {
+                    cmd.create_response(&ctx.http, CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().ephemeral(true).content("Home Assistant bridge is off."))).await?;
+                }
+            }
+            return Ok(());
+        }
         let l = lang_of(&cmd.locale);
         let ephemeral = matches!(cmd.data.name.as_str(), "rules" | "purge" | "server" | PROFILE_MENU);
         cmd.create_response(
@@ -279,11 +311,13 @@ impl Handler {
                     let text = rest::tired_message(input.lang, &mut rng);
                     return reply(EditInteractionResponse::new().content(text)).await.map_err(Into::into);
                 }
+                let compact = self.busy.record(cmd.channel_id.get(), now());
                 match self.game.play(input, &mut rng).await {
-                    Ok(r) => reply(EditInteractionResponse::new().embed(to_embed(&result_embed(&r, &mention)))).await?,
-                    Err(LedgerError::Cooldown(s)) => {
-                        reply(EditInteractionResponse::new().content(format!("⏳ {} {s} {}", tr(l, "Подожди ещё", "Зачекай ще", "Wait another"), tr(l, "с.", "с.", "s.")))).await?
+                    Ok(r) if compact => {
+                        reply(EditInteractionResponse::new().content(minimal_line(&r, &mention)).allowed_mentions(CreateAllowedMentions::new())).await?
                     }
+                    Ok(r) => send_v2(&ctx.http, &cmd.token, v2::result_message(&r, &mention, &cmd.user.face(), 0), vec![]).await?,
+                    Err(LedgerError::Cooldown(s)) => reply(EditInteractionResponse::new().content(cooldown_text(l, s))).await?,
                 }
             }
             "profile" | PROFILE_MENU => {
@@ -297,9 +331,14 @@ impl Handler {
                     })
                     .or(cmd.data.target_id.map(|t| t.get()))
                     .unwrap_or(me);
-                let p = self.store.profile(target);
-                let e = profile_embed(&p, &format!("<@{target}>"));
-                reply(EditInteractionResponse::new().embed(to_embed(&e)).allowed_mentions(CreateAllowedMentions::new())).await?;
+                let name = cmd
+                    .data
+                    .resolved
+                    .users
+                    .get(&UserId::new(target))
+                    .map(|u| u.display_name().to_owned())
+                    .unwrap_or_else(|| cmd.user.display_name().to_owned());
+                self.send_profile(ctx, &cmd.token, target, &name, false).await?;
             }
             "top" => {
                 let top: Vec<_> = self.store.top(10).into_iter().map(|p| (p.clone(), format!("<@{}>", p.user_id))).collect();
@@ -506,9 +545,78 @@ impl Handler {
         Ok(purge::plan(&cands, now, count, author))
     }
 
+    /// Профиль как сообщение Components V2 с карточкой-картинкой. Карточка не обязательна: без шрифта или при ошибке рендера
+    /// профиль придёт без неё.
+    async fn send_profile(&self, ctx: &Context, token: &str, target: u64, name: &str, ephemeral: bool) -> Result<()> {
+        let p = self.store.profile(target);
+        let svg = card::profile_svg(&p, name);
+        let png = tokio::task::spawn_blocking(move || card::svg_to_png(&svg)).await?;
+        if let Err(e) = &png {
+            tracing::warn!("карточка профиля не нарисована: {e}");
+        }
+        let msg = v2::profile_message(&p, &format!("<@{target}>"), png.is_ok(), ephemeral);
+        let files = png.map(|b| vec![CreateAttachment::bytes(b, "card.png")]).unwrap_or_default();
+        send_v2(&ctx.http, token, msg, files).await
+    }
+
+    /// Кнопки под результатом «Удачи»: ещё раз, профиль, рейтинг.
+    async fn luck_button(&self, ctx: &Context, c: &ComponentInteraction, action: &str) -> Result<()> {
+        let l = lang_of(&c.locale);
+        let me = c.user.id.get();
+        match action {
+            "again" => {
+                if self.rest.is_resting(now()) {
+                    let text = rest::tired_message(l, &mut StdRng::from_os_rng());
+                    c.create_response(&ctx.http, CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().ephemeral(true).content(text))).await?;
+                    return Ok(());
+                }
+                let left = (self.store.profile(me).last_played_unix + luck::game::COOLDOWN_SECS).saturating_sub(now());
+                if left > 0 {
+                    c.create_response(&ctx.http, CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().ephemeral(true).content(cooldown_text(l, left)))).await?;
+                    return Ok(());
+                }
+                c.create_response(&ctx.http, CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new())).await?;
+                let input = PlayInput {
+                    user_id: me,
+                    interaction_id: c.id.to_string(),
+                    lang: l,
+                    language: luck::prompt::language_name(&c.locale),
+                    now: now(),
+                };
+                let compact = self.busy.record(c.channel_id.get(), now());
+                match self.game.play(input, &mut StdRng::from_os_rng()).await {
+                    Ok(r) if compact => {
+                        c.edit_response(&ctx.http, EditInteractionResponse::new().content(minimal_line(&r, &format!("<@{me}>"))).allowed_mentions(CreateAllowedMentions::new())).await?;
+                    }
+                    Ok(r) => send_v2(&ctx.http, &c.token, v2::result_message(&r, &format!("<@{me}>"), &c.user.face(), 0), vec![]).await?,
+                    Err(LedgerError::Cooldown(s)) => {
+                        c.edit_response(&ctx.http, EditInteractionResponse::new().content(cooldown_text(l, s))).await?;
+                    }
+                }
+            }
+            "profile" => {
+                c.create_response(&ctx.http, CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(true))).await?;
+                self.send_profile(ctx, &c.token, me, c.user.display_name(), true).await?;
+            }
+            "top" => {
+                c.create_response(&ctx.http, CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(true))).await?;
+                let top: Vec<_> = self.store.top(10).into_iter().map(|p| (p.clone(), format!("<@{}>", p.user_id))).collect();
+                let e = leaderboard_embed(&top);
+                c.edit_response(&ctx.http, EditInteractionResponse::new().embed(to_embed(&e)).allowed_mentions(CreateAllowedMentions::new())).await?;
+            }
+            _ => {
+                c.create_response(&ctx.http, CreateInteractionResponse::Acknowledge).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn component(&self, ctx: &Context, c: &ComponentInteraction) -> Result<()> {
         let l = lang_of(&c.locale);
         let parts: Vec<&str> = c.data.custom_id.split(':').collect();
+        if parts.first() == Some(&"luck") {
+            return self.luck_button(ctx, c, parts.get(1).copied().unwrap_or_default()).await;
+        }
         c.create_response(&ctx.http, CreateInteractionResponse::Acknowledge).await?;
         match parts.as_slice() {
             ["rps", owner, stake, hand] => {
@@ -587,7 +695,11 @@ impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, r: Ready) {
         tracing::info!("подключён как {}", r.user.name);
         // Команды сервера: перезаписывает только команды этого бота. Сообщений не шлёт и не удаляет.
-        if let Err(e) = self.guild.set_commands(&ctx.http, commands()).await {
+        let mut cmds = commands();
+        if let Some(b) = &self.bridge {
+            cmds.push(b.command().dm_permission(false));
+        }
+        if let Err(e) = self.guild.set_commands(&ctx.http, cmds).await {
             tracing::error!("регистрация команд: {e}");
         }
         // Старый бот регистрировал глобальные команды этого же приложения: убираем, они больше никем не обрабатываются.
@@ -616,6 +728,18 @@ impl EventHandler for Handler {
     async fn auto_moderation_action_execution(&self, _: Context, x: serenity::model::guild::automod::ActionExecution) {
         // Текст нарушения не пишем в лог: там чужие личные данные.
         tracing::info!(rule = %x.rule_id, user = %x.user_id, "AutoMod сработал");
+    }
+
+    async fn guild_create(&self, _ctx: Context, guild: Guild, _is_new: Option<bool>) {
+        if let Some(b) = &self.bridge {
+            b.on_guild_create(&guild);
+        }
+    }
+
+    async fn voice_state_update(&self, _ctx: Context, _old: Option<VoiceState>, new: VoiceState) {
+        if let Some(b) = &self.bridge {
+            b.on_voice_state(&new);
+        }
     }
 
     async fn guild_member_addition(&self, ctx: Context, m: Member) {
@@ -672,6 +796,8 @@ impl Handler {
             welcome_channel: self.welcome_channel,
             rules_channel: self.rules_channel,
             daily_started: self.daily_started.clone(),
+            busy: self.busy.clone(),
+            bridge: self.bridge.clone(),
         })
     }
 }
@@ -694,11 +820,20 @@ async fn main() -> Result<()> {
     if cfg.welcome_channel.is_some() {
         intents |= GatewayIntents::GUILD_MEMBERS;
     }
-    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default() };
+    if cfg.bridge.is_some() {
+        intents |= Bridge::intents();
+    }
+    // Мост с Home Assistant (MQTT): отдельный HTTP-клиент, события и голос идут через тот же шлюз бота.
+    let bridge = cfg.bridge.clone().map(|b| Bridge::start(b, Arc::new(Http::new(&cfg.token))));
+    tracing::info!("мост с Home Assistant: {}", if bridge.is_some() { "включён" } else { "выключен (нет bridge_events_channel_id)" });
+    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), busy: Default::default(), bridge: bridge.clone() };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();
     tokio::spawn(async move {
         let _ = tokio::signal::ctrl_c().await;
+        if let Some(b) = bridge {
+            b.shutdown().await;
+        }
         shard.shutdown_all().await;
     });
     client.start().await?;
@@ -719,7 +854,8 @@ mod tests {
             .iter()
             .map(|c| c["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names.len(), KNOWN_COMMANDS.len());
+        // `home` добавляет мост, а не `commands()`.
+        assert_eq!(names.len() + 1, KNOWN_COMMANDS.len());
         assert!(names.iter().all(|n| KNOWN_COMMANDS.contains(&n.as_str())));
     }
 

@@ -10,7 +10,10 @@
 
 Топики, форматы, ACL: [docs/mqtt-contract.md](docs/mqtt-contract.md). Ревью и риски: [docs/review.md](docs/review.md). Пакет HA-примера: [ha/discord_bridge.yaml](ha/discord_bridge.yaml).
 
-## Запуск
+## Встроен в main-бот (основной путь)
+Main-бот на Pi (аддон HA) подключает этот пакет как библиотеку: один токен, одно соединение с Discord, команда `/home` рядом с остальными. Мост включается опцией аддона `bridge_events_channel_id`; пока она пуста, бот работает как раньше. Остальные опции: `bridge_voice_channels` (`id:слаг,…`), `bridge_allowed_users` (по умолчанию id Вадима), `bridge_allowed_roles`, `bridge_allowed_scenes`, `bridge_commands_enabled`, `mqtt_host` (по умолчанию `core-mosquitto`), `mqtt_port`, `mqtt_user`, `mqtt_pass`. Пользователя MQTT создать в HA отдельного, с ACL из контракта.
+
+## Автономный запуск (для проверки на тестовом сервере)
 ```sh
 cd examples/ha-bridge
 cargo test            # 28 тестов ядра, без сети
