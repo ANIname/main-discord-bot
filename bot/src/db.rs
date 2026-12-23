@@ -188,24 +188,24 @@ impl Store {
         Some((applied, now_points as u64))
     }
 
-    /// Стартовый баланс для тестов и ручной выдачи; идёт через журнал с ключом.
-    #[cfg(test)]
-    pub fn grant(&self, user: u64, key: &str, amount: u64, now: u64) {
+    /// Начисление (ежедневные очки, пересчёт при запуске): через журнал с ключом, повтор с тем же ключом ничего не делает.
+    /// Возвращает true, если начислено сейчас.
+    pub fn grant(&self, user: u64, key: &str, amount: u64, now: u64) -> bool {
         let mut c = self.conn();
-        let Ok(tx) = c.transaction() else { return };
+        let Ok(tx) = c.transaction() else { return false };
         ensure_player(&tx, user);
-        if tx
+        let applied = tx
             .execute(
                 "INSERT OR IGNORE INTO luck_tx (user_id, idem_key, delta_requested, delta_applied, story, at)
                  VALUES (?1, ?2, ?3, ?3, 'grant', ?4)",
                 params![user as i64, key, amount as i64, now as i64],
             )
             .map(|n| n == 1)
-            .unwrap_or(false)
-        {
+            .unwrap_or(false);
+        if applied {
             let _ = tx.execute("UPDATE luck_players SET points = points + ?2 WHERE user_id = ?1", params![user as i64, amount as i64]);
         }
-        let _ = tx.commit();
+        tx.commit().is_ok() && applied
     }
 
     /// Инвариант: баланс равен сумме применённых дельт. Пустой список = всё сходится.

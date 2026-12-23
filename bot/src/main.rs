@@ -3,6 +3,7 @@
 
 mod announce;
 mod config;
+mod daily;
 mod db;
 mod i18n;
 mod locales;
@@ -92,6 +93,7 @@ struct Handler {
     guild: GuildId,
     welcome_channel: Option<u64>,
     rules_channel: Option<u64>,
+    daily_started: Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn to_embed(e: &Embed) -> CreateEmbed {
@@ -511,6 +513,10 @@ impl EventHandler for Handler {
             Ok(_) => tracing::info!("глобальные команды очищены"),
             Err(e) => tracing::error!("очистка глобальных команд: {e}"),
         }
+        // Ежедневные очки и пересчёт со дня вступления; ready может прийти повторно при переподключении: запускаем один раз.
+        if !self.daily_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            tokio::spawn(daily::run(self.store.clone(), ctx.http.clone(), self.guild));
+        }
     }
 
     async fn guild_member_addition(&self, ctx: Context, m: Member) {
@@ -566,6 +572,7 @@ impl Handler {
             guild: self.guild,
             welcome_channel: self.welcome_channel,
             rules_channel: self.rules_channel,
+            daily_started: self.daily_started.clone(),
         })
     }
 }
@@ -588,7 +595,7 @@ async fn main() -> Result<()> {
     if cfg.welcome_channel.is_some() {
         intents |= GatewayIntents::GUILD_MEMBERS;
     }
-    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel };
+    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default() };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();
     tokio::spawn(async move {
