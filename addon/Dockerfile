@@ -3,6 +3,7 @@ FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY bot ./bot
 COPY examples/luck ./examples/luck
+COPY examples/ha-bridge ./examples/ha-bridge
 RUN cd bot && cargo build --release --locked
 
 FROM debian:bookworm-slim

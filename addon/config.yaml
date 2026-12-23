@@ -1,5 +1,5 @@
 name: Main Discord Bot
-version: "0.4.0"
+version: "0.4.1"
 slug: main_discord_bot
 description: "Main-бот Discord на Rust: Удача на Claude Haiku, камень-ножницы-бумага, рейтинг, правила и приветствия ru/uk/en, массовое удаление"
 url: https://github.com/ANIname/main-discord-bot
@@ -17,6 +17,17 @@ options:
   rules_channel_id: ""
   anthropic_api_key: ""
   haiku_model: claude-haiku-5-5
+  # Мост с Home Assistant (MQTT). Выключен, пока bridge_events_channel_id пуст.
+  bridge_events_channel_id: ""
+  bridge_voice_channels: ""
+  bridge_allowed_users: "219556681502162945"
+  bridge_allowed_roles: ""
+  bridge_allowed_scenes: ""
+  bridge_commands_enabled: "1"
+  mqtt_host: core-mosquitto
+  mqtt_port: 1883
+  mqtt_user: ""
+  mqtt_pass: ""
 schema:
   discord_token: password
   guild_id: str
@@ -24,4 +35,14 @@ schema:
   rules_channel_id: str?
   anthropic_api_key: password?
   haiku_model: str?
+  bridge_events_channel_id: str?
+  bridge_voice_channels: str?
+  bridge_allowed_users: str?
+  bridge_allowed_roles: str?
+  bridge_allowed_scenes: str?
+  bridge_commands_enabled: str?
+  mqtt_host: str?
+  mqtt_port: int?
+  mqtt_user: str?
+  mqtt_pass: password?
 # БД лежит в /data (в бэкапе HA). Сети наружу нужен только исходящий доступ к Discord и api.anthropic.com.

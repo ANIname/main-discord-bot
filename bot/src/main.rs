@@ -31,6 +31,7 @@ use serenity::async_trait;
 
 use announce::{Joiner, Poster, RulesAction, SendError};
 use db::Store;
+use ha_bridge::bridge::Bridge;
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -97,6 +98,7 @@ struct Handler {
     rules_channel: Option<u64>,
     daily_started: Arc<std::sync::atomic::AtomicBool>,
     busy: busy::Busy,
+    bridge: Option<Arc<Bridge>>,
 }
 
 fn to_embed(e: &Embed) -> CreateEmbed {
@@ -142,7 +144,10 @@ fn tr<'a>(l: Lang, ru: &'a str, uk: &'a str, en: &'a str) -> &'a str {
     }
 }
 
-const KNOWN_COMMANDS: [&str; 7] = ["luck", "profile", "top", "rps", "rules", "purge", PROFILE_MENU];
+const KNOWN_COMMANDS: [&str; 8] = ["luck", "profile", "top", "rps", "rules", "purge", PROFILE_MENU, HOME];
+
+/// Команда моста с Home Assistant; регистрируется, только если мост настроен.
+const HOME: &str = "home";
 
 /// Пункт контекстного меню «Приложения → Профиль игрока» на участнике.
 const PROFILE_MENU: &str = "Player profile";
@@ -268,6 +273,16 @@ impl Handler {
                 ),
             )
             .await?;
+            return Ok(());
+        }
+        if cmd.data.name == HOME {
+            // Мост сам отвечает (status сразу, scene через defer и ожидание Home Assistant).
+            match &self.bridge {
+                Some(b) => b.on_command(ctx, cmd).await,
+                None => {
+                    cmd.create_response(&ctx.http, CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().ephemeral(true).content("Home Assistant bridge is off."))).await?;
+                }
+            }
             return Ok(());
         }
         let l = lang_of(&cmd.locale);
@@ -598,7 +613,11 @@ impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, r: Ready) {
         tracing::info!("подключён как {}", r.user.name);
         // Команды сервера: перезаписывает только команды этого бота. Сообщений не шлёт и не удаляет.
-        if let Err(e) = self.guild.set_commands(&ctx.http, commands()).await {
+        let mut cmds = commands();
+        if let Some(b) = &self.bridge {
+            cmds.push(b.command().dm_permission(false));
+        }
+        if let Err(e) = self.guild.set_commands(&ctx.http, cmds).await {
             tracing::error!("регистрация команд: {e}");
         }
         // Старый бот регистрировал глобальные команды этого же приложения: убираем, они больше никем не обрабатываются.
@@ -609,6 +628,18 @@ impl EventHandler for Handler {
         // Ежедневные очки и пересчёт со дня вступления; ready может прийти повторно при переподключении: запускаем один раз.
         if !self.daily_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
             tokio::spawn(daily::run(self.store.clone(), ctx.http.clone(), self.guild));
+        }
+    }
+
+    async fn guild_create(&self, _ctx: Context, guild: Guild, _is_new: Option<bool>) {
+        if let Some(b) = &self.bridge {
+            b.on_guild_create(&guild);
+        }
+    }
+
+    async fn voice_state_update(&self, _ctx: Context, _old: Option<VoiceState>, new: VoiceState) {
+        if let Some(b) = &self.bridge {
+            b.on_voice_state(&new);
         }
     }
 
@@ -667,6 +698,7 @@ impl Handler {
             rules_channel: self.rules_channel,
             daily_started: self.daily_started.clone(),
             busy: self.busy.clone(),
+            bridge: self.bridge.clone(),
         })
     }
 }
@@ -689,11 +721,20 @@ async fn main() -> Result<()> {
     if cfg.welcome_channel.is_some() {
         intents |= GatewayIntents::GUILD_MEMBERS;
     }
-    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), busy: Default::default() };
+    if cfg.bridge.is_some() {
+        intents |= Bridge::intents();
+    }
+    // Мост с Home Assistant (MQTT): отдельный HTTP-клиент, события и голос идут через тот же шлюз бота.
+    let bridge = cfg.bridge.clone().map(|b| Bridge::start(b, Arc::new(Http::new(&cfg.token))));
+    tracing::info!("мост с Home Assistant: {}", if bridge.is_some() { "включён" } else { "выключен (нет bridge_events_channel_id)" });
+    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), busy: Default::default(), bridge: bridge.clone() };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();
     tokio::spawn(async move {
         let _ = tokio::signal::ctrl_c().await;
+        if let Some(b) = bridge {
+            b.shutdown().await;
+        }
         shard.shutdown_all().await;
     });
     client.start().await?;
@@ -714,7 +755,8 @@ mod tests {
             .iter()
             .map(|c| c["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names.len(), KNOWN_COMMANDS.len());
+        // `home` добавляет мост, а не `commands()`.
+        assert_eq!(names.len() + 1, KNOWN_COMMANDS.len());
         assert!(names.iter().all(|n| KNOWN_COMMANDS.contains(&n.as_str())));
     }
 

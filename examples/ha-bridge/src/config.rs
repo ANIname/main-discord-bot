@@ -7,8 +7,7 @@ use std::fmt;
 use crate::contract::valid_slug;
 
 #[derive(Clone)]
-pub struct Config {
-    pub discord_token: String,
+pub struct BridgeConfig {
     pub guild_id: u64,
     pub events_channel: u64,
     /// id голосового канала → слаг для топика.
@@ -26,10 +25,9 @@ pub struct Config {
     pub voice_grace_secs: u64,
 }
 
-impl fmt::Debug for Config {
+impl fmt::Debug for BridgeConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("discord_token", &"<скрыт>")
+        f.debug_struct("BridgeConfig")
             .field("mqtt_pass", &self.mqtt_pass.as_ref().map(|_| "<скрыт>"))
             .field("guild_id", &self.guild_id)
             .field("mqtt_host", &self.mqtt_host)
@@ -85,34 +83,25 @@ pub fn parse_name_set(s: &str) -> Result<HashSet<String>, String> {
         .collect()
 }
 
-impl Config {
-    pub fn from_env() -> Result<Self, String> {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+impl BridgeConfig {
+    /// Настройки из любого источника: `get("BRIDGE_EVENTS_CHANNEL_ID")` отдаёт значение или `None`.
+    /// Автономный пример читает окружение, main-бот отдаёт опции аддона.
+    pub fn from_lookup(guild_id: u64, get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let get = |k: &str| get(k).filter(|v| !v.trim().is_empty());
         let req = |k: &str| get(k).ok_or_else(|| format!("не задана переменная {k}"));
         let num = |k: &str, default: u64| -> Result<u64, String> {
-            get(k).map_or(Ok(default), |v| {
-                v.parse().map_err(|_| format!("{k} должно быть числом"))
-            })
+            get(k).map_or(Ok(default), |v| v.trim().parse().map_err(|_| format!("{k} должно быть числом")))
         };
         let prefix = get("BRIDGE_TOPIC_PREFIX").unwrap_or_else(|| "discordbridge".into());
         if prefix.contains(['+', '#']) || prefix.is_empty() {
             return Err("BRIDGE_TOPIC_PREFIX не должен содержать + или #".into());
         }
         Ok(Self {
-            discord_token: req("DISCORD_TOKEN")?,
-            guild_id: req("DISCORD_GUILD_ID")?
-                .parse()
-                .map_err(|_| "DISCORD_GUILD_ID должно быть числом")?,
-            events_channel: req("BRIDGE_EVENTS_CHANNEL_ID")?
-                .parse()
-                .map_err(|_| "BRIDGE_EVENTS_CHANNEL_ID должно быть числом")?,
-            voice_channels: parse_voice_channels(
-                &get("BRIDGE_VOICE_CHANNELS").unwrap_or_default(),
-            )?,
+            guild_id,
+            events_channel: req("BRIDGE_EVENTS_CHANNEL_ID")?.trim().parse().map_err(|_| "BRIDGE_EVENTS_CHANNEL_ID должно быть числом")?,
+            voice_channels: parse_voice_channels(&get("BRIDGE_VOICE_CHANNELS").unwrap_or_default())?,
             mqtt_host: get("MQTT_HOST").unwrap_or_else(|| "homeassistant.local".into()),
-            mqtt_port: num("MQTT_PORT", 1883)?
-                .try_into()
-                .map_err(|_| "MQTT_PORT вне диапазона")?,
+            mqtt_port: num("MQTT_PORT", 1883)?.try_into().map_err(|_| "MQTT_PORT вне диапазона")?,
             mqtt_user: get("MQTT_USER"),
             mqtt_pass: get("MQTT_PASS"),
             topic_prefix: prefix,
@@ -124,6 +113,10 @@ impl Config {
             cooldown_secs: num("BRIDGE_COOLDOWN_SECS", 30)?,
             voice_grace_secs: num("BRIDGE_VOICE_GRACE_SECS", 60)?,
         })
+    }
+
+    pub fn from_env(guild_id: u64) -> Result<Self, String> {
+        Self::from_lookup(guild_id, |k| std::env::var(k).ok())
     }
 }
 
@@ -150,25 +143,14 @@ mod tests {
     }
 
     #[test]
-    fn debug_hides_secrets() {
-        let c = Config {
-            discord_token: "SECRET-TOKEN".into(),
-            guild_id: 1,
-            events_channel: 2,
-            voice_channels: Default::default(),
-            mqtt_host: "h".into(),
-            mqtt_port: 1883,
-            mqtt_user: None,
-            mqtt_pass: Some("SECRET-PASS".into()),
-            topic_prefix: "p".into(),
-            commands_enabled: false,
-            allowed_scenes: Default::default(),
-            allowed_users: Default::default(),
-            allowed_roles: Default::default(),
-            cooldown_secs: 1,
-            voice_grace_secs: 1,
-        };
-        let s = format!("{c:?}");
-        assert!(!s.contains("SECRET"));
+    fn lookup_defaults_and_secrets() {
+        let vars: HashMap<&str, &str> = [("BRIDGE_EVENTS_CHANNEL_ID", "5"), ("MQTT_PASS", "SECRET-PASS")].into();
+        let c = BridgeConfig::from_lookup(1, |k| vars.get(k).map(|v| v.to_string())).unwrap();
+        assert!(c.commands_enabled && c.allowed_users.is_empty());
+        assert_eq!(c.mqtt_host, "homeassistant.local");
+        assert!(!format!("{c:?}").contains("SECRET"));
+        assert!(BridgeConfig::from_lookup(1, |_| None).is_err());
+        let off = BridgeConfig::from_lookup(1, |k| if k == "BRIDGE_COMMANDS_ENABLED" { Some("0".into()) } else { vars.get(k).map(|v| v.to_string()) }).unwrap();
+        assert!(!off.commands_enabled);
     }
 }
