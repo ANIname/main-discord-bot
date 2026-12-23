@@ -54,4 +54,4 @@ jobs:
           GUILD_ID: "219557939466338304"
           WELCOME_CHANNEL_ID: "1200003444224839680"
           RULES_CHANNEL_ID: "790256904101298176"
-          ADDON_VERSION: "0.1.1"  # = version в addon/config.yaml; поднимать вместе
+          ADDON_VERSION: "0.1.2"  # = version в addon/config.yaml; поднимать вместе
