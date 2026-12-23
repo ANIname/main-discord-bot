@@ -35,7 +35,7 @@ pub fn validate(raw: &str) -> Result<String, StoryError> {
     let s = raw.trim();
     let n = s.chars().count();
     if n < 40 { return Err(StoryError::Invalid("короче 40 символов")); }
-    if n > 900 { return Err(StoryError::Invalid("длиннее 900 символов")); }
+    if n > 220 { return Err(StoryError::Invalid("длиннее 220 символов")); }
     if !s.contains(PLAYER) { return Err(StoryError::Invalid("нет {player}")); }
     if s.matches('{').count() != s.matches(PLAYER).count() || s.matches('}').count() != s.matches(PLAYER).count() {
         return Err(StoryError::Invalid("посторонние фигурные скобки"));
@@ -95,7 +95,7 @@ impl HaikuTeller {
     pub fn request_body(&self, req: &StoryRequest<'_>) -> Value {
         json!({
             "model": self.model,
-            "max_tokens": 900,
+            "max_tokens": 200,
             "temperature": 1.0,
             // Статичный системный промпт помечен для кэширования.
             "system": [{ "type": "text", "text": prompt::SYSTEM, "cache_control": { "type": "ephemeral" } }],
