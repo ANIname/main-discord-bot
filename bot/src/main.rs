@@ -113,6 +113,8 @@ fn lang_of(locale: &str) -> Lang {
     Lang::from_discord(locale)
 }
 
+const KNOWN_COMMANDS: [&str; 6] = ["luck", "profile", "top", "rps", "rules", "purge"];
+
 fn commands() -> Vec<CreateCommand> {
     vec![
         CreateCommand::new("luck").description("Испытать удачу"),
@@ -150,6 +152,20 @@ impl Handler {
     }
 
     async fn command(&self, ctx: &Context, cmd: &CommandInteraction) -> Result<()> {
+        // Команды старого бота (профіль, рейтинг, мені-пощастить...) могут ещё висеть у Discord: не «замислюємось» вечно, а отвечаем сразу.
+        if !KNOWN_COMMANDS.contains(&cmd.data.name.as_str()) {
+            tracing::warn!(name = %cmd.data.name, "неизвестная (устаревшая) команда");
+            cmd.create_response(
+                &ctx.http,
+                CreateInteractionResponse::Message(
+                    CreateInteractionResponseMessage::new()
+                        .ephemeral(true)
+                        .content("Эта команда устарела. Новые: /luck, /profile, /top, /rps."),
+                ),
+            )
+            .await?;
+            return Ok(());
+        }
         let ephemeral = matches!(cmd.data.name.as_str(), "rules" | "purge");
         cmd.create_response(
             &ctx.http,
@@ -393,6 +409,11 @@ impl EventHandler for Handler {
         if let Err(e) = self.guild.set_commands(&ctx.http, commands()).await {
             tracing::error!("регистрация команд: {e}");
         }
+        // Старый бот регистрировал глобальные команды этого же приложения: убираем, они больше никем не обрабатываются.
+        match Command::set_global_commands(&ctx.http, vec![]).await {
+            Ok(_) => tracing::info!("глобальные команды очищены"),
+            Err(e) => tracing::error!("очистка глобальных команд: {e}"),
+        }
     }
 
     async fn guild_member_addition(&self, ctx: Context, m: Member) {
@@ -479,4 +500,23 @@ async fn main() -> Result<()> {
     });
     client.start().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_registered_command_is_known() {
+        // Иначе команда зависнет на «думает…»: обработчик отвечает только на известные имена.
+        let names: Vec<String> = serde_json::to_value(commands())
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names.len(), KNOWN_COMMANDS.len());
+        assert!(names.iter().all(|n| KNOWN_COMMANDS.contains(&n.as_str())));
+    }
 }
