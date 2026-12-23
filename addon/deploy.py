@@ -97,6 +97,8 @@ async def main():
             raise SystemExit(f"аддон не дошёл до версии {want}: смотрите журнал Supervisor в HA")
         # 3. Настройки из секретов CI и перезапуск
         e = os.environ
+        # Секрет Linked Roles можно задать прямо в настройках аддона: CI его не затирает, если в GitHub Secrets его нет.
+        keep_secret = (info.get("options") or {}).get("lr_client_secret", "")
         options = {
             "discord_token": e["DISCORD_TOKEN"],
             "guild_id": e["GUILD_ID"],
@@ -106,7 +108,7 @@ async def main():
             "haiku_model": "claude-haiku-5-5",
             # Linked Roles: пустое значение = выключено
             "lr_application_id": e.get("LR_APPLICATION_ID", ""),
-            "lr_client_secret": e.get("LR_CLIENT_SECRET", ""),
+            "lr_client_secret": e.get("LR_CLIENT_SECRET") or keep_secret,
             "lr_public_url": e.get("LR_PUBLIC_URL", ""),
         }
         await ha.call(f"/addons/{slug}/options", "post", {"options": options})
