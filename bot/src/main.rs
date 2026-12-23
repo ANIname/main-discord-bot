@@ -12,6 +12,7 @@ mod locales;
 mod purge;
 mod rest;
 mod rps;
+mod servertools;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -145,7 +146,7 @@ fn tr<'a>(l: Lang, ru: &'a str, uk: &'a str, en: &'a str) -> &'a str {
     }
 }
 
-const KNOWN_COMMANDS: [&str; 8] = ["luck", "profile", "top", "rps", "rules", "purge", PROFILE_MENU, HOME];
+const KNOWN_COMMANDS: [&str; 9] = ["luck", "profile", "top", "rps", "rules", "purge", "server", PROFILE_MENU, HOME];
 
 /// Команда моста с Home Assistant; регистрируется, только если мост настроен.
 const HOME: &str = "home";
@@ -244,6 +245,7 @@ fn commands() -> Vec<CreateCommand> {
             None,
         ),
     ];
+    let list = list.into_iter().chain([servertools::command()]).collect::<Vec<_>>();
     let mut menu = CreateCommand::new(PROFILE_MENU).kind(CommandType::User);
     for (loc, name) in locales::MENU_PROFILE {
         menu = menu.name_localized(*loc, *name);
@@ -287,7 +289,7 @@ impl Handler {
             return Ok(());
         }
         let l = lang_of(&cmd.locale);
-        let ephemeral = matches!(cmd.data.name.as_str(), "rules" | "purge" | PROFILE_MENU);
+        let ephemeral = matches!(cmd.data.name.as_str(), "rules" | "purge" | "server" | PROFILE_MENU);
         cmd.create_response(
             &ctx.http,
             CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(ephemeral)),
@@ -433,9 +435,89 @@ impl Handler {
                     .await?;
                 }
             }
+            "server" => {
+                let text = self.server_cmd(ctx, cmd, l).await?;
+                reply(EditInteractionResponse::new().content(text)).await?;
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    /// `/server …`: события и AutoMod. Возвращает текст ответа; ошибки Discord (нет прав у бота) показываем текстом.
+    async fn server_cmd(&self, ctx: &Context, cmd: &CommandInteraction, l: Lang) -> Result<String> {
+        use serenity::model::guild::automod::EventType;
+        let perms = cmd.member.as_ref().and_then(|m| m.permissions);
+        let opts = cmd.data.options();
+        let Some(sub) = opts.first() else { return Ok(String::new()) };
+        let ResolvedValue::SubCommand(args) = &sub.value else { return Ok(String::new()) };
+        let str_arg = |n: &str| args.iter().find_map(|o| match o.value { ResolvedValue::String(s) if o.name == n => Some(s.to_owned()), _ => None });
+        let int_arg = |n: &str| args.iter().find_map(|o| match o.value { ResolvedValue::Integer(v) if o.name == n => Some(v), _ => None });
+        let need = tr(l, "Нужно право «Управление сервером».", "Потрібне право «Керування сервером».", "You need the Manage Server permission.");
+        let fail = |e: serenity::Error| format!("{} {e}. {}", tr(l, "Не получилось:", "Не вийшло:", "Failed:"), tr(l, "Проверь права бота (события, AutoMod).", "Перевір права бота (події, AutoMod).", "Check the bot's permissions (events, AutoMod)."));
+        if !can(perms, Permissions::MANAGE_GUILD) {
+            return Ok(need.to_owned());
+        }
+        let g = self.guild;
+        match sub.name {
+            "event-list" => match g.scheduled_events(&ctx.http, true).await {
+                Ok(list) if list.is_empty() => Ok(tr(l, "Событий нет.", "Подій немає.", "No events.").to_owned()),
+                Ok(list) => Ok(list.iter().take(15).map(|e| format!("`{}` {} — <t:{}:f> ({:?}, {})", e.id, e.name, e.start_time.unix_timestamp(), e.status, e.user_count.unwrap_or(0))).collect::<Vec<_>>().join("\n")),
+                Err(e) => Ok(fail(e)),
+            },
+            "event-create" => {
+                let (Some(name), Some(place)) = (str_arg("name"), str_arg("location")) else { return Ok(String::new()) };
+                let t = match servertools::event_times(now() as i64, int_arg("in_minutes").unwrap_or(60), int_arg("duration_minutes").unwrap_or(60)) {
+                    Ok(t) => t,
+                    Err(e) => return Ok(e),
+                };
+                let b = CreateScheduledEvent::new(ScheduledEventType::External, name, Timestamp::from_unix_timestamp(t.start)?)
+                    .location(place)
+                    .end_time(Timestamp::from_unix_timestamp(t.end)?)
+                    .audit_log_reason("main-bot /server event-create");
+                match g.create_scheduled_event(&ctx.http, b).await {
+                    Ok(e) => Ok(format!("{} `{}` — <t:{}:f>", tr(l, "Событие создано:", "Подію створено:", "Event created:"), e.id, e.start_time.unix_timestamp())),
+                    Err(e) => Ok(fail(e)),
+                }
+            }
+            "event-delete" => {
+                let Some(id) = str_arg("id").and_then(|s| s.trim().parse::<u64>().ok()).filter(|n| *n != 0) else {
+                    return Ok(tr(l, "Нужен числовой id.", "Потрібен числовий id.", "A numeric id is required.").to_owned());
+                };
+                let me = ctx.http.get_current_user().await?.id;
+                match g.scheduled_event(&ctx.http, ScheduledEventId::new(id), false).await {
+                    Ok(e) if e.creator_id == Some(me) => match g.delete_scheduled_event(&ctx.http, e.id).await {
+                        Ok(()) => Ok(format!("{} {}", tr(l, "Удалено:", "Видалено:", "Deleted:"), e.name)),
+                        Err(e) => Ok(fail(e)),
+                    },
+                    Ok(_) => Ok(tr(l, "Это событие создано не ботом, не трогаю.", "Цю подію створено не ботом, не чіпаю.", "This event wasn't created by the bot, leaving it.").to_owned()),
+                    Err(e) => Ok(fail(e)),
+                }
+            }
+            "automod-list" => match g.automod_rules(&ctx.http).await {
+                Ok(rules) => Ok(rules.iter().map(|r| format!("{} {} ({})", if r.enabled { "🟢" } else { "⚪" }, r.name, r.id)).collect::<Vec<_>>().join("\n")),
+                Err(e) => Ok(fail(e)),
+            },
+            "automod-setup" => {
+                let Some(alert) = args.iter().find_map(|o| match o.value { ResolvedValue::Channel(c) if o.name == "alert_channel" => Some(c.id), _ => None }) else { return Ok(String::new()) };
+                let existing = match g.automod_rules(&ctx.http).await { Ok(r) => r, Err(e) => return Ok(fail(e)) };
+                let mut out = Vec::new();
+                for (key, trigger, actions) in servertools::automod_examples(alert) {
+                    let name = servertools::rule_name(key);
+                    if existing.iter().any(|r| r.name == name) {
+                        out.push(format!("= {name}"));
+                        continue;
+                    }
+                    let b = EditAutoModRule::new().name(&name).event_type(EventType::MessageSend).trigger(trigger).actions(actions).enabled(false).audit_log_reason("main-bot /server automod-setup");
+                    match g.create_automod_rule(&ctx.http, b).await {
+                        Ok(_) => out.push(format!("+ {name}")),
+                        Err(e) => out.push(format!("! {name}: {e}")),
+                    }
+                }
+                Ok(format!("{}\n{}", tr(l, "Правила созданы выключенными (= уже были, + создано):", "Правила створено вимкненими (= вже були, + створено):", "Rules are created disabled (= existed, + created):"), out.join("\n")))
+            }
+            _ => Ok(String::new()),
+        }
     }
 
     async fn plan_purge(&self, ctx: &Context, channel: ChannelId, count: usize, author: Option<u64>) -> Result<purge::Plan> {
@@ -632,6 +714,23 @@ impl EventHandler for Handler {
         }
     }
 
+    async fn guild_scheduled_event_create(&self, _: Context, e: ScheduledEvent) {
+        tracing::info!(id = %e.id, name = %e.name, "событие сервера создано");
+    }
+
+    async fn guild_scheduled_event_update(&self, _: Context, e: ScheduledEvent) {
+        tracing::info!(id = %e.id, status = ?e.status, "событие сервера изменено");
+    }
+
+    async fn guild_scheduled_event_delete(&self, _: Context, e: ScheduledEvent) {
+        tracing::info!(id = %e.id, "событие сервера удалено");
+    }
+
+    async fn auto_moderation_action_execution(&self, _: Context, x: serenity::model::guild::automod::ActionExecution) {
+        // Текст нарушения не пишем в лог: там чужие личные данные.
+        tracing::info!(rule = %x.rule_id, user = %x.user_id, "AutoMod сработал");
+    }
+
     async fn guild_create(&self, _ctx: Context, guild: Guild, _is_new: Option<bool>) {
         if let Some(b) = &self.bridge {
             b.on_guild_create(&guild);
@@ -717,8 +816,8 @@ async fn main() -> Result<()> {
         .map(|k| RestingTeller { inner: HaikuTeller::new(k, cfg.haiku_model.clone()), rest: rest.clone() });
     tracing::info!("рассказчик: {}", if teller.is_some() { "Claude Haiku" } else { "запасные шаблоны (нет ключа)" });
     let game = Arc::new(Game::new(store.clone(), teller));
-    // Минимум интентов: сообщения не читаем. GUILD_MEMBERS привилегированный (нужен для приветствий).
-    let mut intents = GatewayIntents::GUILDS;
+    // Минимум интентов: сообщения не читаем; события и AutoMod не привилегированные. GUILD_MEMBERS привилегированный (нужен для приветствий).
+    let mut intents = GatewayIntents::GUILDS | GatewayIntents::GUILD_SCHEDULED_EVENTS | GatewayIntents::AUTO_MODERATION_EXECUTION;
     if cfg.welcome_channel.is_some() {
         intents |= GatewayIntents::GUILD_MEMBERS;
     }
