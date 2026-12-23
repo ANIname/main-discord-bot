@@ -1,0 +1,27 @@
+name: Main Discord Bot
+version: "0.1.0"
+slug: main_discord_bot
+description: Main-бот Discord (Rust): Удача на Claude Haiku, камень-ножницы-бумага, рейтинг, правила и приветствия ru/uk/en, массовое удаление
+url: https://github.com/ANIname/main-discord-bot
+arch:
+  - aarch64
+  - amd64
+image: ghcr.io/aniname/main-discord-bot-{arch}
+startup: application
+boot: auto
+init: false
+options:
+  discord_token: ""
+  guild_id: ""
+  welcome_channel_id: ""
+  rules_channel_id: ""
+  anthropic_api_key: ""
+  haiku_model: claude-haiku-5-5
+schema:
+  discord_token: password
+  guild_id: str
+  welcome_channel_id: str?
+  rules_channel_id: str?
+  anthropic_api_key: password?
+  haiku_model: str?
+# БД лежит в /data (в бэкапе HA). Сети наружу нужен только исходящий доступ к Discord и api.anthropic.com.
