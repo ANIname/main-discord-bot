@@ -1,0 +1,29 @@
+[package]
+name = "discord-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Ядро Discord-ботов: свой шлюз, REST с рейтлимитами и взаимодействия. Без Discord-библиотек."
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# panic = "unwind" (по умолчанию) обязателен: ядро ловит панику хендлера команды.
+# Не ставить panic = "abort" ни в каком профиле.
+[profile.release]
+panic = "unwind"
+lto = "thin"
+codegen-units = 4
