@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS bot_messages (
   content_hash INTEGER NOT NULL,
   PRIMARY KEY (guild_id, kind)
 );
+CREATE TABLE IF NOT EXISTS lr_tokens (
+  user_id INTEGER PRIMARY KEY,
+  refresh_token TEXT NOT NULL,
+  username TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS claims (
   key TEXT PRIMARY KEY,
   at INTEGER NOT NULL
@@ -208,6 +214,43 @@ impl Store {
         tx.commit().is_ok() && applied
     }
 
+    /// Очки для Linked Roles. `None` — игрок ни разу не играл. Место = 1 + число игроков с большим балансом (играли хотя бы раз).
+    pub fn lr_score(&self, user: u64, top_n: i64) -> Option<linked_roles_example::Score> {
+        let c = self.conn();
+        let (points, plays, wins): (i64, i64, i64) = c
+            .query_row("SELECT points, plays, wins FROM luck_players WHERE user_id = ?1", [user as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+            .ok()??;
+        if plays == 0 {
+            return None;
+        }
+        let ahead: i64 = c
+            .query_row("SELECT COUNT(*) FROM luck_players WHERE plays > 0 AND points > ?1", [points], |r| r.get(0))
+            .ok()?;
+        let rank = ahead + 1;
+        Some(linked_roles_example::Score { points, rank, games: plays, wins, top_player: rank <= top_n })
+    }
+
+    pub fn lr_tokens(&self) -> Vec<(u64, String, String)> {
+        let c = self.conn();
+        let Ok(mut st) = c.prepare("SELECT user_id, refresh_token, username FROM lr_tokens") else { return vec![] };
+        st.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, r.get(2)?))).map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
+    pub fn lr_put_token(&self, user: u64, refresh: &str, username: &str, now: u64) -> bool {
+        self.conn()
+            .execute(
+                "INSERT INTO lr_tokens (user_id, refresh_token, username, at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(user_id) DO UPDATE SET refresh_token = ?2, username = ?3, at = ?4",
+                params![user as i64, refresh, username, now as i64],
+            )
+            .is_ok()
+    }
+
+    pub fn lr_delete_token(&self, user: u64) {
+        let _ = self.conn().execute("DELETE FROM lr_tokens WHERE user_id = ?1", [user as i64]);
+    }
+
     /// Инвариант: баланс равен сумме применённых дельт. Пустой список = всё сходится.
     #[cfg(test)]
     pub fn broken_balances(&self) -> Vec<u64> {
@@ -349,6 +392,24 @@ impl Ledger for Store {
 mod tests {
     use super::*;
     use luck::outcome::Tier;
+
+    #[test]
+    fn linked_roles_rank_and_tokens() {
+        let s = Store::memory().unwrap();
+        assert!(s.lr_score(1, 13).is_none(), "кто не играл, тот без места");
+        for (u, pts) in [(1u64, 50u64), (2, 100), (3, 100)] {
+            assert!(s.grant(u, &format!("g{u}"), pts, 1));
+            let _ = s.conn().execute("UPDATE luck_players SET plays = 1 WHERE user_id = ?1", [u as i64]);
+        }
+        assert_eq!(s.lr_score(2, 13).unwrap().rank, 1);
+        assert_eq!(s.lr_score(3, 13).unwrap().rank, 1, "равные очки делят место");
+        let low = s.lr_score(1, 2).unwrap();
+        assert_eq!((low.rank, low.top_player), (3, false));
+        assert!(s.lr_put_token(1, "r1", "a", 1) && s.lr_put_token(1, "r2", "a", 2));
+        assert_eq!(s.lr_tokens(), vec![(1, "r2".to_string(), "a".to_string())]);
+        s.lr_delete_token(1);
+        assert!(s.lr_tokens().is_empty());
+    }
 
     fn o(win: bool, points: u32) -> Outcome {
         Outcome { win, tier: Tier::Small, points }

@@ -7,6 +7,7 @@ mod config;
 mod daily;
 mod db;
 mod i18n;
+mod linked;
 mod locales;
 mod purge;
 mod rest;
@@ -727,6 +728,11 @@ async fn main() -> Result<()> {
     // Мост с Home Assistant (MQTT): отдельный HTTP-клиент, события и голос идут через тот же шлюз бота.
     let bridge = cfg.bridge.clone().map(|b| Bridge::start(b, Arc::new(Http::new(&cfg.token))));
     tracing::info!("мост с Home Assistant: {}", if bridge.is_some() { "включён" } else { "выключен (нет bridge_events_channel_id)" });
+    if let Some(lr) = cfg.linked {
+        tokio::spawn(linked::run(lr, store.clone()));
+    } else {
+        tracing::info!("linked roles: выключены (нет lr_client_secret / lr_public_url / lr_application_id)");
+    }
     let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), busy: Default::default(), bridge: bridge.clone() };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();

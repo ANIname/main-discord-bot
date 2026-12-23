@@ -1,5 +1,5 @@
 name: Main Discord Bot
-version: "0.4.1"
+version: "0.5.0"
 slug: main_discord_bot
 description: "Main-бот Discord на Rust: Удача на Claude Haiku, камень-ножницы-бумага, рейтинг, правила и приветствия ru/uk/en, массовое удаление"
 url: https://github.com/ANIname/main-discord-bot
@@ -28,6 +28,12 @@ options:
   mqtt_port: 1883
   mqtt_user: ""
   mqtt_pass: ""
+  # Linked Roles (роль по очкам/рангу). Включается, когда заданы все три lr_*.
+  lr_application_id: ""
+  lr_client_secret: ""
+  lr_public_url: ""
+  lr_listen: "0.0.0.0:8787"
+  lr_top_n: "13"
 schema:
   discord_token: password
   guild_id: str
@@ -45,4 +51,9 @@ schema:
   mqtt_port: int?
   mqtt_user: str?
   mqtt_pass: password?
+  lr_application_id: str?
+  lr_client_secret: password?
+  lr_public_url: str?
+  lr_listen: str?
+  lr_top_n: str?
 # БД лежит в /data (в бэкапе HA). Сети наружу нужен только исходящий доступ к Discord и api.anthropic.com.

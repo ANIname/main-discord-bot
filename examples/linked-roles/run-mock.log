@@ -1,20 +1,17 @@
 ## register
-2026-12-23T08:50:19.415515Z  INFO linked_roles_example: схема загружена: 5 полей
-## вход пользователя (старт -> согласие -> callback)
+2026-12-23T15:12:08.439262Z  INFO linked_roles_example: схема загружена: 5 полей
+## вход
 Готово, vadim: 4200 очков, место 13. Можно вернуться в Discord.
-## CSRF: callback с чужим state
+## CSRF
 HTTP 400
-## sync после игры (очки 4200 -> 4390, место 13 -> 11)
-2026-12-23T08:50:19.453350Z  INFO linked_roles_example: обновлено user=1001 points=4390 rank=11
-
---- mock Discord (что реально ушло в API) ---
-2026-12-23T08:50:17.908408Z  INFO mock: mock Discord на 127.0.0.1:9999
-2026-12-23T08:50:19.414488Z  INFO mock: PUT metadata: 5 полей
-2026-12-23T08:50:19.428134Z  INFO mock: token grant=authorization_code
-2026-12-23T08:50:19.430909Z  INFO mock: PUT role-connection: {"metadata":{"games":"87","member_since":"2023-05-01T00:00:00+00:00","points":"4200","rank":"13","top_player":"true"},"platform_name":"Server Games","platform_username":"vadim"}
-2026-12-23T08:50:19.450783Z  INFO mock: token grant=refresh_token
-2026-12-23T08:50:19.452800Z  INFO mock: PUT role-connection: {"metadata":{"games":"87","member_since":"2023-05-01T00:00:00+00:00","points":"4390","rank":"11","top_player":"true"},"platform_name":"Server Games","platform_username":"vadim"}
---- serve ---
-2026-12-23T08:50:17.908701Z  INFO linked_roles_example: слушаю 127.0.0.1:8787
-2026-12-23T08:50:19.432203Z  INFO linked_roles_example: роль-связь записана user=1001 points=4200 rank=13
-2026-12-23T08:50:19.442826Z  WARN linked_roles_example: callback: state не совпал (CSRF)
+## sync (4200 -> 4390, место 13 -> 11)
+2026-12-23T15:12:08.521357Z  INFO linked_roles_example: обновлено user=1001 points=4390 rank=11
+2026-12-23T15:12:06.933653Z  INFO mock: mock Discord на 127.0.0.1:9999
+2026-12-23T15:12:08.438431Z  INFO mock: PUT metadata: 5 полей
+2026-12-23T15:12:08.491793Z  INFO mock: token grant=authorization_code
+2026-12-23T15:12:08.494248Z  INFO mock: PUT role-connection: {"metadata":{"games":"87","points":"4200","rank":"13","top_player":"true","wins":"40"},"platform_name":"Server Games","platform_username":"vadim"}
+2026-12-23T15:12:08.518784Z  INFO mock: token grant=refresh_token
+2026-12-23T15:12:08.520801Z  INFO mock: PUT role-connection: {"metadata":{"games":"87","points":"4390","rank":"11","top_player":"true","wins":"40"},"platform_name":"Server Games","platform_username":"vadim"}
+2026-12-23T15:12:06.933740Z  INFO linked_roles_example: слушаю 127.0.0.1:8787
+2026-12-23T15:12:08.495354Z  INFO linked_roles_example: роль-связь записана user=1001 points=4200 rank=13
+2026-12-23T15:12:08.510294Z  WARN linked_roles_example: callback: state не совпал (CSRF)

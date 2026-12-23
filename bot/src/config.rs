@@ -16,6 +16,8 @@ pub struct Config {
     pub anthropic_key: Option<String>,
     pub haiku_model: Option<String>,
     pub db_path: PathBuf,
+    /// Linked Roles: включается, когда задан `lr_client_secret`.
+    pub linked: Option<crate::linked::LrConfig>,
 }
 
 impl std::fmt::Debug for Config {
@@ -56,7 +58,19 @@ pub fn load() -> Result<Config> {
     } else {
         None
     };
+    let linked = match (pick(&opts, "lr_client_secret"), pick(&opts, "lr_public_url"), id(&opts, "lr_application_id")?) {
+        (Some(secret), Some(public_url), Some(app_id)) => Some(crate::linked::LrConfig {
+            app_id: app_id.to_string(),
+            secret,
+            bot_token: token.clone(),
+            public_url,
+            listen: pick(&opts, "lr_listen").unwrap_or_else(|| "0.0.0.0:8787".into()),
+            top_n: pick(&opts, "lr_top_n").and_then(|v| v.parse().ok()).unwrap_or(13),
+        }),
+        _ => None,
+    };
     Ok(Config {
+        linked,
         bridge,
         token,
         guild,
