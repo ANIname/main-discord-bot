@@ -29,8 +29,13 @@ class Ha:
 
 
 async def find(ha):
-    res = await ha.call("/addons")
-    return next((a for a in res["addons"] if a["slug"].endswith("_" + SUFFIX)), None)
+    """Ищем в каталоге магазина (/store): /addons показывает только УСТАНОВЛЕННЫЕ аддоны."""
+    res = await ha.call("/store")
+    a = next((a for a in res["addons"] if a["slug"].endswith("_" + SUFFIX)), None)
+    if a and a.get("installed"):
+        info = await ha.call(f"/addons/{a['slug']}/info")
+        a = {**a, "current": info["version"]}
+    return a
 
 
 async def main():
@@ -54,9 +59,9 @@ async def main():
             print("предупреждение:", e)
         # 2. Установка или обновление до нужной версии (ждём, пока образ появится в каталоге)
         want = os.environ["ADDON_VERSION"]
-        for _ in range(30):
+        for _ in range(6):
             a = await find(ha)
-            if a and a["version_latest"] == want:
+            if a and a["version"] == want:
                 break
             try:
                 await ha.call("/store/reload", "post")
@@ -66,9 +71,9 @@ async def main():
         else:
             raise SystemExit(f"в каталоге нет версии {want}")
         slug = a["slug"]
-        if not a["installed"]:
+        if not a.get("installed"):
             await ha.call(f"/store/addons/{slug}/install", "post")
-        elif a["version"] != want:
+        elif a.get("current") != want:
             await ha.call(f"/store/addons/{slug}/update", "post")
         # 3. Настройки из секретов CI и перезапуск
         e = os.environ
