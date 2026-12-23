@@ -61,7 +61,7 @@ async def main():
         want = os.environ["ADDON_VERSION"]
         for _ in range(6):
             a = await find(ha)
-            if a and a["version"] == want:
+            if a and (a.get("version_latest") or a.get("version")) == want:
                 break
             try:
                 await ha.call("/store/reload", "post")
