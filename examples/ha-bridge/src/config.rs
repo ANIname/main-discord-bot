@@ -116,8 +116,8 @@ impl Config {
             mqtt_user: get("MQTT_USER"),
             mqtt_pass: get("MQTT_PASS"),
             topic_prefix: prefix,
-            // По решению Вадима 23.12.2026 команд из Discord в HA пока нет: выключено, пока явно не включат.
-            commands_enabled: get("BRIDGE_COMMANDS_ENABLED").as_deref() == Some("1"),
+            // Вадим 23.12.2026: команды в дом нужны. Включены, если явно не выключили (0); без белых списков всё равно никому.
+            commands_enabled: get("BRIDGE_COMMANDS_ENABLED").as_deref() != Some("0"),
             allowed_scenes: parse_name_set(&get("BRIDGE_ALLOWED_SCENES").unwrap_or_default())?,
             allowed_users: parse_id_set(&get("BRIDGE_ALLOWED_USERS").unwrap_or_default())?,
             allowed_roles: parse_id_set(&get("BRIDGE_ALLOWED_ROLES").unwrap_or_default())?,
