@@ -1,0 +1,99 @@
+# Пример пакета Home Assistant для моста. НЕ выложен на живой HA: сущности ниже условные,
+# замените на свои (по правилам именования дома) и прогоните проверку конфига перед выкладкой.
+# Подключение: homeassistant: packages: discord_bridge: !include packages/discord_bridge.yaml
+
+automation:
+  # 1. Событие дома → канал Discord. HA сам решает, что достойно канала.
+  - id: discord_bridge_door_open
+    alias: "Discord: дверь открыта надолго"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.EXAMPLE_front_door   # заменить
+        to: "on"
+        for: "00:05:00"
+    action:
+      - service: mqtt.publish
+        data:
+          topic: discordbridge/ha/event
+          retain: false   # обязательно false: мост отбрасывает retained-события
+          payload: >-
+            {{ {"v": 1, "kind": "door_open", "severity": "warn",
+                "title": "Входная дверь открыта 5 минут",
+                "key": "door_open"} | to_json }}
+
+  # 2. Присутствие в голосе → сцена. Мост публикует occupied с задержкой на выход (по умолчанию 60 с).
+  - id: discord_bridge_voice_scene
+    alias: "Discord: голосовой канал занят/пуст"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.discordbridge_voice_living
+        to: ["on", "off"]
+    condition:
+      - condition: template
+        value_template: "{{ trigger.from_state.state in ['on', 'off'] }}"   # не реагировать на unavailable → on при старте моста
+    action:
+      - choose:
+          - conditions: "{{ trigger.to_state.state == 'on' }}"
+            sequence:
+              - service: scene.turn_on
+                target: { entity_id: scene.EXAMPLE_voice_on }    # заменить
+          - conditions: "{{ trigger.to_state.state == 'off' }}"
+            sequence:
+              - service: scene.turn_on
+                target: { entity_id: scene.EXAMPLE_voice_off }   # заменить
+
+  # 3. Запрос сцены из Discord (команды выключены в мосте по умолчанию). Белый список здесь, на стороне HA:
+  #    даже если мост скомпрометирован, он может заказать только то, что перечислено ниже.
+  - id: discord_bridge_scene_request
+    alias: "Discord: запрос сцены"
+    mode: queued
+    trigger:
+      - platform: mqtt
+        topic: discordbridge/cmd/scene
+    variables:
+      req: "{{ trigger.payload_json }}"
+      allowed:
+        movie: script.EXAMPLE_scene_movie        # имя сцены → скрипт; только безопасные
+        evening: script.EXAMPLE_scene_evening
+      too_old: "{{ (as_timestamp(now()) - (req.ts | int(0))) > 30 }}"
+      target: "{{ allowed.get(req.scene) }}"
+    action:
+      - choose:
+          - conditions: "{{ too_old }}"
+            sequence:
+              - service: mqtt.publish
+                data:
+                  topic: discordbridge/cmd/ack
+                  payload: '{{ {"v":1,"id":req.id,"ok":false,"message":"Запрос устарел"} | to_json }}'
+          - conditions: "{{ target is none }}"
+            sequence:
+              - service: mqtt.publish
+                data:
+                  topic: discordbridge/cmd/ack
+                  payload: '{{ {"v":1,"id":req.id,"ok":false,"message":"Сцена не разрешена"} | to_json }}'
+        default:
+          - service: script.turn_on
+            target: { entity_id: "{{ target }}" }
+          - service: mqtt.publish
+            data:
+              topic: discordbridge/cmd/ack
+              payload: '{{ {"v":1,"id":req.id,"ok":true,"message":"Сцена " ~ req.scene ~ " включена"} | to_json }}'
+
+  # 4. Сводка для /home status: только то, что не стыдно показать (без «никого нет дома» и подобного).
+  - id: discord_bridge_summary
+    alias: "Discord: сводка дома"
+    trigger:
+      - platform: time_pattern
+        minutes: "/5"
+      - platform: homeassistant
+        event: start
+    action:
+      - service: mqtt.publish
+        data:
+          topic: discordbridge/ha/summary
+          retain: true
+          payload: >-
+            {{ {"v": 1, "items": [
+              {"label": "Заряд батареи", "value": states('sensor.EXAMPLE_battery_soc') ~ " %"},
+              {"label": "Температура в гостиной", "value": states('sensor.EXAMPLE_living_temperature') ~ " °C"}
+            ]} | to_json }}

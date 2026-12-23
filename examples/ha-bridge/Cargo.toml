@@ -1,0 +1,31 @@
+[package]
+name = "ha-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Пример моста Discord и Home Assistant по MQTT (Rust)"
+publish = false
+
+# Отдельный пакет: основной репозиторий пока на TypeScript и не знает про Cargo.
+[workspace]
+
+[lib]
+name = "ha_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ha-bridge"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+rumqttc = "0.24"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serenity = { version = "0.12", default-features = false, features = ["client", "gateway", "model", "rustls_backend"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = true
+strip = true
