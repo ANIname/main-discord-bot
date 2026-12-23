@@ -17,7 +17,7 @@ async fn main() {
     for round in 0..14u64 {
         for (id, name) in players {
             now += 31;
-            let r = game.play(PlayInput { user_id: id, interaction_id: format!("{id}-{round}"), lang: Lang::Ru, now }, &mut rng).await.unwrap();
+            let r = game.play(PlayInput { user_id: id, interaction_id: format!("{id}-{round}"), lang: Lang::Ru, language: "русский", now }, &mut rng).await.unwrap();
             if id == 101 && round == 13 { last_card = Some(r); }
             else if id == 102 && round == 3 { cards.push(("/luck", result_embed(&r, &format!("@{name}")).to_html())); }
         }

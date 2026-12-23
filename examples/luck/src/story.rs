@@ -274,7 +274,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn slow_or_garbage_model_falls_back() {
-        let req = StoryRequest { outcome: Outcome { win: true, tier: Tier::Small, points: 50 }, lang: Lang::Ru, theme: "кухня", recent: &[] };
+        let req = StoryRequest { outcome: Outcome { win: true, tier: Tier::Small, points: 50 }, lang: Lang::Ru, language: "русский", theme: "кухня", recent: &[] };
         let mut rng = StdRng::seed_from_u64(4);
         let a = generate(Some(&Slow), &req, Duration::from_secs(2), &mut rng).await;
         let b = generate(Some(&Garbage), &req, Duration::from_secs(2), &mut rng).await;
@@ -286,7 +286,7 @@ mod tests {
     fn request_has_forced_tool_and_no_user_input() {
         let t = HaikuTeller::new("k".into(), None);
         let recent = vec!["{player} что-то сделал".to_owned()];
-        let req = StoryRequest { outcome: Outcome { win: false, tier: Tier::Big, points: 400 }, lang: Lang::En, theme: "космос", recent: &recent };
+        let req = StoryRequest { outcome: Outcome { win: false, tier: Tier::Big, points: 400 }, lang: Lang::En, language: "английский", theme: "космос", recent: &recent };
         let body = t.request_body(&req);
         assert_eq!(body["tool_choice"]["name"], "tell_story");
         let m = body["messages"][0]["content"].as_str().unwrap();

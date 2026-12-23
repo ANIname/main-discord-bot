@@ -5,6 +5,7 @@ mod announce;
 mod config;
 mod db;
 mod i18n;
+mod locales;
 mod purge;
 mod rest;
 mod rps;
@@ -113,37 +114,116 @@ fn lang_of(locale: &str) -> Lang {
     Lang::from_discord(locale)
 }
 
-const KNOWN_COMMANDS: [&str; 6] = ["luck", "profile", "top", "rps", "rules", "purge"];
+/// Фиксированный текст на языке пользователя: ru, uk, иначе английский.
+fn tr<'a>(l: Lang, ru: &'a str, uk: &'a str, en: &'a str) -> &'a str {
+    match l {
+        Lang::Ru => ru,
+        Lang::Uk => uk,
+        Lang::En => en,
+    }
+}
+
+const KNOWN_COMMANDS: [&str; 7] = ["luck", "profile", "top", "rps", "rules", "purge", PROFILE_MENU];
+
+/// Пункт контекстного меню «Приложения → Профиль игрока» на участнике.
+const PROFILE_MENU: &str = "Player profile";
+
+/// Список локалей из `locales::TEXTS` с индексом строки.
+fn with_texts<T>(mut c: T, idx: usize, set: impl Fn(T, &str, &str) -> T) -> T {
+    for (loc, t) in locales::TEXTS {
+        c = set(c, loc, t[idx]);
+    }
+    c
+}
+
+fn name_of(loc: &str, idx: usize) -> Option<&'static str> {
+    locales::NAMES.iter().find(|(l, _)| *l == loc).map(|(_, n)| n[idx])
+}
+
+fn localize_cmd(mut c: CreateCommand, desc_idx: usize, name_idx: Option<usize>) -> CreateCommand {
+    c = with_texts(c, desc_idx, |c, l, t| c.description_localized(l, t));
+    if let Some(i) = name_idx {
+        for (loc, _) in locales::NAMES {
+            c = c.name_localized(*loc, name_of(loc, i).unwrap_or_default());
+        }
+    }
+    c
+}
+
+fn localize_opt(mut o: CreateCommandOption, desc_idx: usize, name_idx: Option<usize>) -> CreateCommandOption {
+    o = with_texts(o, desc_idx, |o, l, t| o.description_localized(l, t));
+    if let Some(i) = name_idx {
+        for (loc, _) in locales::NAMES {
+            o = o.name_localized(*loc, name_of(loc, i).unwrap_or_default());
+        }
+    }
+    o
+}
 
 fn commands() -> Vec<CreateCommand> {
-    vec![
-        CreateCommand::new("luck").description("Испытать удачу"),
-        CreateCommand::new("profile").description("Профиль игрока").add_option(CreateCommandOption::new(
-            CommandOptionType::User,
-            "user",
-            "Чей профиль (по умолчанию твой)",
-        )),
-        CreateCommand::new("top").description("Рейтинг по очкам"),
-        CreateCommand::new("rps").description("Камень-ножницы-бумага против бота").add_option(
-            CreateCommandOption::new(CommandOptionType::Integer, "stake", "Ставка очками (0 = без ставки)")
-                .min_int_value(0)
-                .max_int_value(rps::MAX_STAKE),
+    // Все команды только для серверов (в личке у бота нет ни рейтинга, ни прав).
+    let list = vec![
+        localize_cmd(CreateCommand::new("luck").description("Try your luck"), 0, Some(0)),
+        localize_cmd(
+            CreateCommand::new("profile").description("Player profile").add_option(localize_opt(
+                CreateCommandOption::new(CommandOptionType::User, "user", "Whose profile (default: yours)"),
+                2,
+                Some(2),
+            )),
+            1,
+            Some(1),
         ),
-        CreateCommand::new("rules")
-            .description("Опубликовать или обновить правила (ru/uk/en)")
-            .default_member_permissions(Permissions::MANAGE_GUILD)
-            .add_option(CreateCommandOption::new(CommandOptionType::Channel, "channel", "Канал (по умолчанию из настроек)")),
-        CreateCommand::new("purge")
-            .description("Удалить последние сообщения в этом канале")
-            .default_member_permissions(Permissions::MANAGE_MESSAGES)
-            .add_option(
-                CreateCommandOption::new(CommandOptionType::Integer, "count", "Сколько (2..1000)")
-                    .required(true)
-                    .min_int_value(2)
-                    .max_int_value(purge::HARD_LIMIT as u64),
-            )
-            .add_option(CreateCommandOption::new(CommandOptionType::User, "author", "Только сообщения этого участника")),
-    ]
+        localize_cmd(CreateCommand::new("top").description("Leaderboard by points"), 3, Some(3)),
+        localize_cmd(
+            CreateCommand::new("rps").description("Rock-paper-scissors against the bot").add_option(localize_opt(
+                CreateCommandOption::new(CommandOptionType::Integer, "stake", "Stake in points (0 = no stake)")
+                    .min_int_value(0)
+                    .max_int_value(rps::MAX_STAKE),
+                5,
+                Some(5),
+            )),
+            4,
+            Some(4),
+        ),
+        localize_cmd(
+            CreateCommand::new("rules")
+                .description("Publish or update the rules (ru/uk/en)")
+                .default_member_permissions(Permissions::MANAGE_GUILD)
+                .add_option(localize_opt(
+                    CreateCommandOption::new(CommandOptionType::Channel, "channel", "Channel (default from settings)")
+                        .channel_types(vec![ChannelType::Text, ChannelType::News]),
+                    7,
+                    Some(6),
+                )),
+            6,
+            None,
+        ),
+        localize_cmd(
+            CreateCommand::new("purge")
+                .description("Delete the latest messages in this channel")
+                .default_member_permissions(Permissions::MANAGE_MESSAGES)
+                .add_option(localize_opt(
+                    CreateCommandOption::new(CommandOptionType::Integer, "count", "How many (2..1000)")
+                        .required(true)
+                        .min_int_value(2)
+                        .max_int_value(purge::HARD_LIMIT as u64),
+                    9,
+                    Some(7),
+                ))
+                .add_option(localize_opt(
+                    CreateCommandOption::new(CommandOptionType::User, "author", "Only this member's messages"),
+                    10,
+                    Some(8),
+                )),
+            8,
+            None,
+        ),
+    ];
+    let mut menu = CreateCommand::new(PROFILE_MENU).kind(CommandType::User);
+    for (loc, name) in locales::MENU_PROFILE {
+        menu = menu.name_localized(*loc, *name);
+    }
+    list.into_iter().chain([menu]).map(|c| c.dm_permission(false)).collect()
 }
 
 impl Handler {
@@ -160,13 +240,19 @@ impl Handler {
                 CreateInteractionResponse::Message(
                     CreateInteractionResponseMessage::new()
                         .ephemeral(true)
-                        .content("Эта команда устарела. Новые: /luck, /profile, /top, /rps."),
+                        .content(tr(
+                            lang_of(&cmd.locale),
+                            "Эта команда устарела. Новые: /luck, /profile, /top, /rps.",
+                            "Ця команда застаріла. Нові: /luck, /profile, /top, /rps.",
+                            "This command is outdated. New ones: /luck, /profile, /top, /rps.",
+                        )),
                 ),
             )
             .await?;
             return Ok(());
         }
-        let ephemeral = matches!(cmd.data.name.as_str(), "rules" | "purge");
+        let l = lang_of(&cmd.locale);
+        let ephemeral = matches!(cmd.data.name.as_str(), "rules" | "purge" | PROFILE_MENU);
         cmd.create_response(
             &ctx.http,
             CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(ephemeral)),
@@ -177,7 +263,13 @@ impl Handler {
         let reply = |e: EditInteractionResponse| async { cmd.edit_response(&ctx.http, e).await.map(|_| ()) };
         match cmd.data.name.as_str() {
             "luck" => {
-                let input = PlayInput { user_id: me, interaction_id: cmd.id.to_string(), lang: lang_of(&cmd.locale), now: now() };
+                let input = PlayInput {
+                    user_id: me,
+                    interaction_id: cmd.id.to_string(),
+                    lang: l,
+                    language: luck::prompt::language_name(&cmd.locale),
+                    now: now(),
+                };
                 let mut rng = StdRng::from_os_rng();
                 if self.rest.is_resting(now()) {
                     let text = rest::tired_message(input.lang, &mut rng);
@@ -186,11 +278,11 @@ impl Handler {
                 match self.game.play(input, &mut rng).await {
                     Ok(r) => reply(EditInteractionResponse::new().embed(to_embed(&result_embed(&r, &mention)))).await?,
                     Err(LedgerError::Cooldown(s)) => {
-                        reply(EditInteractionResponse::new().content(format!("⏳ Подожди ещё {s} с."))).await?
+                        reply(EditInteractionResponse::new().content(format!("⏳ {} {s} {}", tr(l, "Подожди ещё", "Зачекай ще", "Wait another"), tr(l, "с.", "с.", "s.")))).await?
                     }
                 }
             }
-            "profile" => {
+            "profile" | PROFILE_MENU => {
                 let target = cmd
                     .data
                     .options()
@@ -199,6 +291,7 @@ impl Handler {
                         ResolvedValue::User(u, _) if o.name == "user" => Some(u.id.get()),
                         _ => None,
                     })
+                    .or(cmd.data.target_id.map(|t| t.get()))
                     .unwrap_or(me);
                 let p = self.store.profile(target);
                 let e = profile_embed(&p, &format!("<@{target}>"));
@@ -207,7 +300,7 @@ impl Handler {
             "top" => {
                 let top: Vec<_> = self.store.top(10).into_iter().map(|p| (p.clone(), format!("<@{}>", p.user_id))).collect();
                 if top.is_empty() {
-                    reply(EditInteractionResponse::new().content("Пока никто не играл. Начни с /luck!")).await?;
+                    reply(EditInteractionResponse::new().content(tr(l, "Пока никто не играл. Начни с /luck!", "Поки ніхто не грав. Почни з /luck!", "Nobody has played yet. Start with /luck!"))).await?;
                 } else {
                     let e = leaderboard_embed(&top);
                     reply(EditInteractionResponse::new().embed(to_embed(&e)).allowed_mentions(CreateAllowedMentions::new())).await?;
@@ -224,13 +317,13 @@ impl Handler {
                     })
                     .unwrap_or(0);
                 if stake > self.store.profile(me).points {
-                    reply(EditInteractionResponse::new().content("Ставка больше твоего баланса.")).await?;
+                    reply(EditInteractionResponse::new().content(tr(l, "Ставка больше твоего баланса.", "Ставка більша за твій баланс.", "Your stake is more than your balance."))).await?;
                 } else {
                     let buttons = [rps::Hand::Rock, rps::Hand::Paper, rps::Hand::Scissors]
                         .map(|h| CreateButton::new(format!("rps:{me}:{stake}:{}", h.id())).label(h.emoji()).style(ButtonStyle::Primary));
                     reply(
                         EditInteractionResponse::new()
-                            .content(format!("{mention}, выбирай. Ставка: **{stake}**"))
+                            .content(format!("{mention}, {} **{stake}**", tr(l, "выбирай. Ставка:", "обирай. Ставка:", "choose. Stake:")))
                             .components(vec![CreateActionRow::Buttons(buttons.to_vec())])
                             .allowed_mentions(CreateAllowedMentions::new()),
                     )
@@ -239,26 +332,26 @@ impl Handler {
             }
             "rules" => {
                 if !can(cmd.member.as_ref().and_then(|m| m.permissions), Permissions::MANAGE_GUILD) {
-                    return reply(EditInteractionResponse::new().content("Нужно право «Управление сервером».")).await.map_err(Into::into);
+                    return reply(EditInteractionResponse::new().content(tr(l, "Нужно право «Управление сервером».", "Потрібне право «Керування сервером».", "You need the Manage Server permission."))).await.map_err(Into::into);
                 }
                 let chosen = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::Channel(c) if o.name == "channel" => Some(c.id.get()),
                     _ => None,
                 });
                 let Some(channel) = chosen.or(self.rules_channel) else {
-                    return reply(EditInteractionResponse::new().content("Укажи канал или задай rules_channel_id в настройках.")).await.map_err(Into::into);
+                    return reply(EditInteractionResponse::new().content(tr(l, "Укажи канал или задай rules_channel_id в настройках.", "Вкажи канал або задай rules_channel_id в налаштуваннях.", "Pick a channel or set rules_channel_id in the settings."))).await.map_err(Into::into);
                 };
                 let text = match announce::publish_rules(&Discord(ctx.http.clone()), &self.store, self.guild.get(), channel).await {
-                    Ok(RulesAction::Created(_)) => "Правила опубликованы.".to_owned(),
-                    Ok(RulesAction::Updated(_)) => "Правила обновлены (то же сообщение).".to_owned(),
-                    Ok(RulesAction::Unchanged(_)) => "Правила уже актуальны, ничего не менял.".to_owned(),
-                    Err(e) => format!("Не получилось: {e:?}. Проверь права бота в канале."),
+                    Ok(RulesAction::Created(_)) => tr(l, "Правила опубликованы.", "Правила опубліковано.", "Rules published.").to_owned(),
+                    Ok(RulesAction::Updated(_)) => tr(l, "Правила обновлены (то же сообщение).", "Правила оновлено (те саме повідомлення).", "Rules updated (same message).").to_owned(),
+                    Ok(RulesAction::Unchanged(_)) => tr(l, "Правила уже актуальны, ничего не менял.", "Правила вже актуальні, нічого не змінював.", "Rules are already up to date, nothing changed.").to_owned(),
+                    Err(e) => format!("{} {e:?}. {}", tr(l, "Не получилось:", "Не вийшло:", "Failed:"), tr(l, "Проверь права бота в канале.", "Перевір права бота в каналі.", "Check the bot's permissions in the channel.")),
                 };
                 reply(EditInteractionResponse::new().content(text)).await?;
             }
             "purge" => {
                 if !can(cmd.member.as_ref().and_then(|m| m.permissions), Permissions::MANAGE_MESSAGES) {
-                    return reply(EditInteractionResponse::new().content("Нужно право «Управление сообщениями».")).await.map_err(Into::into);
+                    return reply(EditInteractionResponse::new().content(tr(l, "Нужно право «Управление сообщениями».", "Потрібне право «Керування повідомленнями».", "You need the Manage Messages permission."))).await.map_err(Into::into);
                 }
                 let count = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::Integer(n) if o.name == "count" => Some(n.max(0) as usize),
@@ -271,25 +364,28 @@ impl Handler {
                 let count = count.unwrap_or(0);
                 let channel = cmd.channel_id;
                 if let Err(e) = purge::validate(channel.get(), count, &self.protected()) {
-                    return reply(EditInteractionResponse::new().content(format!("Нельзя: {e}"))).await.map_err(Into::into);
+                    return reply(EditInteractionResponse::new().content(format!("{} {e}", tr(l, "Нельзя:", "Не можна:", "Not allowed:")))).await.map_err(Into::into);
                 }
                 let plan = self.plan_purge(ctx, channel, count, author).await?;
-                let summary = format!(
+                let summary = tr(
+                    l,
                     "К удалению: **{}** (пропущено: закреплённых {}, старше 13 дней {}, чужих {}). Это необратимо.",
-                    plan.ids.len(),
-                    plan.skipped_pinned,
-                    plan.skipped_old,
-                    plan.skipped_author
-                );
+                    "До видалення: **{}** (пропущено: закріплених {}, старших за 13 днів {}, чужих {}). Це незворотно.",
+                    "To delete: **{}** (skipped: pinned {}, older than 13 days {}, others' {}). This cannot be undone.",
+                )
+                .replacen("{}", &plan.ids.len().to_string(), 1)
+                .replacen("{}", &plan.skipped_pinned.to_string(), 1)
+                .replacen("{}", &plan.skipped_old.to_string(), 1)
+                .replacen("{}", &plan.skipped_author.to_string(), 1);
                 if plan.ids.len() < 2 {
-                    reply(EditInteractionResponse::new().content(format!("{summary}\nУдалять нечего."))).await?;
+                    reply(EditInteractionResponse::new().content(format!("{summary}\n{}", tr(l, "Удалять нечего.", "Видаляти нічого.", "Nothing to delete.")))).await?;
                 } else {
                     let id = format!("purge:{me}:{}:{count}:{}", channel.get(), author.unwrap_or(0));
                     reply(
                         EditInteractionResponse::new()
                             .content(summary)
                             .components(vec![CreateActionRow::Buttons(vec![
-                                CreateButton::new(id).label("Удалить").style(ButtonStyle::Danger),
+                                CreateButton::new(id).label(tr(l, "Удалить", "Видалити", "Delete")).style(ButtonStyle::Danger),
                             ])]),
                     )
                     .await?;
@@ -327,6 +423,7 @@ impl Handler {
     }
 
     async fn component(&self, ctx: &Context, c: &ComponentInteraction) -> Result<()> {
+        let l = lang_of(&c.locale);
         let parts: Vec<&str> = c.data.custom_id.split(':').collect();
         c.create_response(&ctx.http, CreateInteractionResponse::Acknowledge).await?;
         match parts.as_slice() {
@@ -335,7 +432,7 @@ impl Handler {
                     return Ok(());
                 };
                 if c.user.id.get() != owner {
-                    c.create_followup(&ctx.http, CreateInteractionResponseFollowup::new().ephemeral(true).content("Это не твоя партия.")).await?;
+                    c.create_followup(&ctx.http, CreateInteractionResponseFollowup::new().ephemeral(true).content(tr(l, "Это не твоя партия.", "Це не твоя партія.", "This isn't your game."))).await?;
                     return Ok(());
                 }
                 // Одна партия на сообщение: второй клик (даже одновременный) отсекается атомарно.
@@ -345,14 +442,14 @@ impl Handler {
                 let bot = rps::Hand::random(&mut StdRng::from_os_rng());
                 let verdict = rps::judge(hand, bot);
                 let text = match self.store.settle_bet(owner, &c.id.to_string(), stake.min(rps::MAX_STAKE), verdict, now()) {
-                    None => "Ставка больше баланса, партия отменена.".to_owned(),
+                    None => tr(l, "Ставка больше баланса, партия отменена.", "Ставка більша за баланс, партію скасовано.", "Stake exceeds balance, game cancelled.").to_owned(),
                     Some((delta, points)) => {
                         let result = match verdict {
-                            Some(true) => format!("Победа! +{delta}"),
-                            Some(false) => format!("Проигрыш. {delta}"),
-                            None => "Ничья.".to_owned(),
+                            Some(true) => format!("{} +{delta}", tr(l, "Победа!", "Перемога!", "You win!")),
+                            Some(false) => format!("{} {delta}", tr(l, "Проигрыш.", "Програш.", "You lose.")),
+                            None => tr(l, "Ничья.", "Нічия.", "Draw.").to_owned(),
                         };
-                        format!("<@{owner}> {} против {} — {result} (баланс {points})", hand.emoji(), bot.emoji())
+                        format!("<@{owner}> {} {} {} — {result} ({} {points})", hand.emoji(), tr(l, "против", "проти", "vs"), bot.emoji(), tr(l, "баланс", "баланс", "balance"))
                     }
                 };
                 c.edit_response(
@@ -383,7 +480,7 @@ impl Handler {
                     deleted += ids.len();
                 }
                 tracing::info!(user = owner, channel, deleted, "purge");
-                c.edit_response(&ctx.http, EditInteractionResponse::new().content(format!("Удалено: {deleted}.")).components(vec![])).await?;
+                c.edit_response(&ctx.http, EditInteractionResponse::new().content(format!("{} {deleted}.", tr(l, "Удалено:", "Видалено:", "Deleted:"))).components(vec![])).await?;
             }
             _ => {}
         }
@@ -518,5 +615,33 @@ mod tests {
             .collect();
         assert_eq!(names.len(), KNOWN_COMMANDS.len());
         assert!(names.iter().all(|n| KNOWN_COMMANDS.contains(&n.as_str())));
+    }
+
+    #[test]
+    fn slash_commands_are_localized_and_valid() {
+        let v = serde_json::to_value(commands()).unwrap();
+        for c in v.as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            assert_eq!(c["dm_permission"], false, "{name}: только для серверов");
+            if c["type"] == 2 {
+                assert!(c["name_localizations"].as_object().is_some_and(|m| m.len() > 20), "{name}: меню без переводов");
+                continue;
+            }
+            let d = c["description_localizations"].as_object().expect(name);
+            assert!(d.len() >= 30, "{name}: переводов описания {}", d.len());
+            assert!(d.values().all(|t| t.as_str().unwrap().chars().count() <= 100));
+            for o in c["options"].as_array().into_iter().flatten() {
+                let n = o["description_localizations"].as_object().expect(name);
+                assert!(n.len() >= 30, "{name}.{}: переводов {}", o["name"], n.len());
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_locale_falls_back_to_english_texts() {
+        assert_eq!(lang_of("ja"), Lang::En);
+        assert_eq!(lang_of("ru"), Lang::Ru);
+        assert_eq!(lang_of("uk"), Lang::Uk);
+        assert_eq!(luck::prompt::language_name("ja"), "японский");
     }
 }

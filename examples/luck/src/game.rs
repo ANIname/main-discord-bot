@@ -27,6 +27,8 @@ pub struct PlayInput {
     /// id взаимодействия Discord: ключ идемпотентности.
     pub interaction_id: String,
     pub lang: Lang,
+    /// Название языка пользователя для подсказки Haiku (`prompt::language_name`).
+    pub language: &'static str,
     pub now: u64,
 }
 
@@ -48,7 +50,7 @@ impl<L: Ledger, T: Teller> Game<L, T> {
         let theme = THEMES[rng.random_range(0..THEMES.len())];
         let recent: Vec<String> = self.recent.lock().unwrap().iter().cloned().collect();
 
-        let req = StoryRequest { outcome, lang: input.lang, theme, recent: &recent };
+        let req = StoryRequest { outcome, lang: input.lang, language: input.language, theme, recent: &recent };
         let told = story::generate(self.teller.as_ref(), &req, STORY_BUDGET, rng).await;
 
         {
