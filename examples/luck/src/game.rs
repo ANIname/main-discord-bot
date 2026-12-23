@@ -9,7 +9,7 @@ use rand::Rng;
 
 use crate::ledger::{Applied, Ledger, LedgerError};
 use crate::outcome::{self, Outcome};
-use crate::prompt::{Lang, StoryRequest, THEMES};
+use crate::prompt::{Lang, StoryRequest, THEMES, TWISTS};
 use crate::story::{self, Teller};
 
 pub const COOLDOWN_SECS: u64 = 30;
@@ -48,9 +48,10 @@ impl<L: Ledger, T: Teller> Game<L, T> {
         let snapshot = self.ledger.reserve_play(input.user_id, input.now, COOLDOWN_SECS)?;
         let outcome = outcome::roll(rng, snapshot.loss_streak);
         let theme = THEMES[rng.random_range(0..THEMES.len())];
+        let twist = TWISTS[rng.random_range(0..TWISTS.len())];
         let recent: Vec<String> = self.recent.lock().unwrap().iter().cloned().collect();
 
-        let req = StoryRequest { outcome, lang: input.lang, language: input.language, theme, recent: &recent };
+        let req = StoryRequest { outcome, lang: input.lang, language: input.language, theme, twist, recent: &recent };
         let told = story::generate(self.teller.as_ref(), &req, STORY_BUDGET, rng).await;
 
         {
