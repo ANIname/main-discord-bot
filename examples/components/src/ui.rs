@@ -239,6 +239,11 @@ pub fn modal(custom_id: &CustomId, title: &str, components: Vec<Value>) -> Value
     json!({"type": cb::MODAL, "data": {"custom_id": custom_id.encode(), "title": title, "components": components}})
 }
 
+/// Модалка с готовыми (сырыми) строками компонентов, например классический ActionRow+TextInput.
+pub fn modal_raw(custom_id: &CustomId, title: &str, components: Vec<Value>) -> Value {
+    json!({"type": cb::MODAL, "data": {"custom_id": custom_id.encode(), "title": title, "components": components}})
+}
+
 // ---------- ответы ----------
 
 /// Сообщение V2: флаг обязателен, `content`/`embeds`/`poll` с ним запрещены.

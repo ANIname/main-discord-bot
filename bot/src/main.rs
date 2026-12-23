@@ -2,6 +2,7 @@
 //! Архитектура и решения: docs/discord/ в репозитории HomeAssistant (ветка suvorov).
 
 mod announce;
+mod demo;
 mod config;
 mod daily;
 mod db;
@@ -10,6 +11,9 @@ mod locales;
 mod purge;
 mod rest;
 mod rps;
+#[allow(dead_code)]
+#[path = "../../examples/components/src/ui.rs"]
+mod ui;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -505,7 +509,9 @@ impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, r: Ready) {
         tracing::info!("подключён как {}", r.user.name);
         // Команды сервера: перезаписывает только команды этого бота. Сообщений не шлёт и не удаляет.
-        if let Err(e) = self.guild.set_commands(&ctx.http, commands()).await {
+        let mut all = commands();
+        all.push(demo::command());
+        if let Err(e) = self.guild.set_commands(&ctx.http, all).await {
             tracing::error!("регистрация команд: {e}");
         }
         // Старый бот регистрировал глобальные команды этого же приложения: убираем, они больше никем не обрабатываются.
@@ -537,6 +543,9 @@ impl EventHandler for Handler {
         let http = ctx.http.clone();
         let task = tokio::spawn(async move {
             match &i {
+                Interaction::Command(cmd) if cmd.data.name == "demo" => this.demo_command(&ctx, cmd).await,
+                Interaction::Component(c) if c.data.custom_id.starts_with("demo:") => this.demo_component(&ctx, c).await,
+                Interaction::Modal(m) if m.data.custom_id.starts_with("demo:") => this.demo_modal(&ctx, m).await,
                 Interaction::Command(cmd) => this.command(&ctx, cmd).await,
                 Interaction::Component(c) => this.component(&ctx, c).await,
                 _ => Ok(()),
@@ -650,5 +659,27 @@ mod tests {
         assert_eq!(lang_of("ru"), Lang::Ru);
         assert_eq!(lang_of("uk"), Lang::Uk);
         assert_eq!(luck::prompt::language_name("ja"), "японский");
+    }
+}
+
+#[cfg(test)]
+mod v2_probe {
+    use serenity::all::*;
+    const BASE: &str = r#""id":"1","application_id":"2","token":"t","version":1,"channel_id":"4","guild_id":"5","locale":"ru","app_permissions":"0","attachment_size_limit":8388608,"entitlements":[],"authorizing_integration_owners":{},"context":0,"member":{"user":{"id":"6","username":"u","discriminator":"0","avatar":null},"roles":[],"joined_at":"2020-01-01T00:00:00.000000+00:00","deaf":false,"mute":false,"flags":0,"permissions":"0"}"#;
+    #[test]
+    fn parses_v2_component_interaction() {
+        let s = format!(r#"{{{BASE},"type":3,"message":{{"id":"7","channel_id":"4","author":{{"id":"2","username":"b","discriminator":"0","avatar":null,"bot":true}},"content":"","timestamp":"2020-01-01T00:00:00.000000+00:00","edited_timestamp":null,"tts":false,"mention_everyone":false,"mentions":[],"mention_roles":[],"attachments":[],"embeds":[],"pinned":false,"type":0,"flags":32768,"components":[{{"type":17,"id":1,"accent_color":1,"components":[{{"type":10,"id":2,"content":"hi"}},{{"type":9,"id":3,"components":[{{"type":10,"id":4,"content":"x"}}],"accessory":{{"type":11,"id":5,"media":{{"url":"https://x/y.png"}}}}}},{{"type":1,"id":6,"components":[{{"type":2,"id":7,"style":1,"label":"a","custom_id":"demo:a:1:"}}]}}]}}]}},"data":{{"component_type":2,"custom_id":"demo:a:1:"}}}}"#);
+        let r: Result<Interaction, _> = serde_json::from_str(&s);
+        println!("COMPONENT: {:?}", r.as_ref().err());
+        assert!(r.is_ok());
+    }
+    #[test]
+    fn parses_label_modal_submit() {
+        let s = format!(r#"{{{BASE},"type":5,"data":{{"custom_id":"demo:m:1:","components":[{{"type":18,"id":1,"component":{{"type":4,"id":2,"custom_id":"bio","value":"x"}}}},{{"type":18,"id":3,"component":{{"type":3,"id":4,"custom_id":"fav","values":["a"]}}}}]}}}}"#);
+        let r: Result<Interaction, _> = serde_json::from_str(&s);
+        println!("MODAL: {:?}", r.as_ref().err());
+        let Ok(Interaction::Modal(m)) = r else { panic!("не модалка") };
+        let j = serde_json::to_string(&m.data.components).unwrap();
+        println!("MODALDATA: {j}");
     }
 }
