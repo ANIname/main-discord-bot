@@ -104,6 +104,10 @@ async def main():
             "rules_channel_id": e.get("RULES_CHANNEL_ID", ""),
             "anthropic_api_key": e.get("ANTHROPIC_API_KEY", ""),
             "haiku_model": "claude-haiku-5-5",
+            # Linked Roles: пустое значение = выключено
+            "lr_application_id": e.get("LR_APPLICATION_ID", ""),
+            "lr_client_secret": e.get("LR_CLIENT_SECRET", ""),
+            "lr_public_url": e.get("LR_PUBLIC_URL", ""),
         }
         await ha.call(f"/addons/{slug}/options", "post", {"options": options})
         await ha.call(f"/addons/{slug}/restart", "post")
