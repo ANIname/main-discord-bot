@@ -13,7 +13,7 @@ use crate::prompt::{Lang, StoryRequest, THEMES, TWISTS};
 use crate::story::{self, Teller};
 
 pub const COOLDOWN_SECS: u64 = 30;
-pub const STORY_BUDGET: Duration = Duration::from_secs(6);
+pub const STORY_BUDGET: Duration = Duration::from_secs(12);
 const RECENT_KEEP: usize = 5;
 
 pub struct Game<L: Ledger, T: Teller> {
