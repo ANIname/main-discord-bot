@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -c "import yaml,sys;[yaml.safe_load(open(f)) for f in ('addon/config.yaml','repository.yaml')]"
       - run: cd bot && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
   image:
     needs: test
