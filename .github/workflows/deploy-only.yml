@@ -1,0 +1,28 @@
+name: deploy-only
+# Повторный деплой готового образа на Pi без пересборки (запуск вручную, можно с любой ветки).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: версия аддона (как в addon/config.yaml)
+        default: "0.1.0"
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency: deploy-main-bot
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install websockets
+      - run: python addon/deploy.py
+        env:
+          HA_URL: ${{ secrets.HA_URL }}
+          HA_TOKEN: ${{ secrets.HA_TOKEN }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GUILD_ID: "219557939466338304"
+          WELCOME_CHANNEL_ID: "1200003444224839680"
+          RULES_CHANNEL_ID: "790256904101298176"
+          ADDON_VERSION: ${{ inputs.version }}

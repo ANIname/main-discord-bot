@@ -69,7 +69,9 @@ async def main():
                 print("предупреждение:", e)
             time.sleep(10)
         else:
-            raise SystemExit(f"в каталоге нет версии {want}")
+            seen = [(x["slug"], x["version"]) for x in (await ha.call("/store"))["addons"] if "discord" in x["slug"] or "discord" in x["name"].lower()]
+            repos = [r.get("source") for r in await ha.call("/store/repositories")]
+            raise SystemExit(f"в каталоге нет версии {want}; найдено: {seen}; репозитории: {repos}")
         slug = a["slug"]
         if not a.get("installed"):
             await ha.call(f"/store/addons/{slug}/install", "post")
