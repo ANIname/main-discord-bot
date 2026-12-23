@@ -47,7 +47,7 @@ jobs:
           HA_TOKEN: ${{ secrets.HA_TOKEN }}
           DISCORD_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GUILD_ID: ${{ vars.GUILD_ID }}
-          WELCOME_CHANNEL_ID: ${{ vars.WELCOME_CHANNEL_ID }}
-          RULES_CHANNEL_ID: ${{ vars.RULES_CHANNEL_ID }}
+          GUILD_ID: "219557939466338304"
+          WELCOME_CHANNEL_ID: "1200003444224839680"
+          RULES_CHANNEL_ID: "790256904101298176"
           ADDON_VERSION: "0.1.0"  # = version в addon/config.yaml; поднимать вместе

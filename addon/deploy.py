@@ -34,6 +34,9 @@ async def find(ha):
 
 
 async def main():
+    if not os.environ.get("HA_TOKEN") or not os.environ.get("HA_URL"):
+        print("HA_URL/HA_TOKEN не заданы в секретах: деплой пропущен")
+        return
     url = os.environ["HA_URL"].rstrip("/").replace("https://", "wss://").replace("http://", "ws://")
     async with websockets.connect(url + "/api/websocket", max_size=None) as ws:
         await ws.recv()
