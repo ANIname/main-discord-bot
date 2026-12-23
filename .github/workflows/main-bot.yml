@@ -1,0 +1,53 @@
+name: main-bot
+on:
+  push:
+    branches: [main]
+    paths: [bot/**, examples/luck/**, addon/**, .github/workflows/main-bot.yml]
+  pull_request:
+    paths: [bot/**, examples/luck/**, addon/**]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd bot && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
+  image:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+          - { runner: ubuntu-24.04, arch: amd64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: |
+          IMG=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/main-discord-bot-${{ matrix.arch }}
+          VER=$(grep '^version:' addon/config.yaml | tr -d '"' | awk '{print $2}')
+          docker build -f addon/Dockerfile -t $IMG:$VER -t $IMG:latest .
+          docker push $IMG:$VER && docker push $IMG:latest
+  deploy:
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production   # в настройках репозитория можно включить ручное подтверждение
+    concurrency: deploy-main-bot
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install websockets
+      - run: python addon/deploy.py
+        env:
+          HA_URL: ${{ secrets.HA_URL }}
+          HA_TOKEN: ${{ secrets.HA_TOKEN }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GUILD_ID: "219557939466338304"
+          WELCOME_CHANNEL_ID: "1200003444224839680"
+          RULES_CHANNEL_ID: "790256904101298176"
+          ADDON_VERSION: "0.1.0"  # = version в addon/config.yaml; поднимать вместе
