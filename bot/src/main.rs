@@ -12,7 +12,6 @@ mod purge;
 mod rest;
 mod rps;
 #[allow(dead_code)]
-#[path = "../../examples/components/src/ui.rs"]
 mod ui;
 
 use std::collections::HashSet;

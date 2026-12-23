@@ -217,7 +217,7 @@ impl Handler {
             "profile" => {
                 let p = self.store.profile(me);
                 let rank = self.store.top(1000).iter().position(|x| x.user_id == me).map(|i| i + 1);
-                send(ui::reply(profile_card(&p, &cmd.user.display_name(), &avatar, rank), false)).await?;
+                send(ui::reply(profile_card(&p, cmd.user.display_name(), &avatar, rank), false)).await?;
             }
             "top" => send(ui::reply(top_card(&self.top_rows(ctx).await, me), false)).await?,
             "rules" => send(ui::reply(rules_card("ru", me), false)).await?,
@@ -280,7 +280,7 @@ impl Handler {
             "home" => {
                 let p = self.store.profile(me);
                 let rank = self.store.top(1000).iter().position(|x| x.user_id == me).map(|i| i + 1);
-                send(ui::update(profile_card(&p, &c.user.display_name(), &c.user.face(), rank))).await?;
+                send(ui::update(profile_card(&p, c.user.display_name(), &c.user.face(), rank))).await?;
             }
             "top" => send(ui::update(top_card(&self.top_rows(ctx).await, me))).await?,
             "lang" => send(ui::update(rules_card(&first, me))).await?,
@@ -299,7 +299,7 @@ impl Handler {
                 let l = lang_of(&c.locale);
                 let mut rng = StdRng::from_os_rng();
                 let comps = if self.rest.is_resting(now()) {
-                    notice(&rest::tired_message(l, &mut rng))
+                    notice(rest::tired_message(l, &mut rng))
                 } else {
                     let input = luck::game::PlayInput {
                         user_id: me,
