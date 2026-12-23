@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [bot/**, examples/luck/**, examples/ha-bridge/**, addon/**, .github/workflows/main-bot.yml]
+    paths: [bot/**, examples/luck/**, examples/ha-bridge/**, examples/linked-roles/**, addon/**, .github/workflows/main-bot.yml]
   pull_request:
-    paths: [bot/**, examples/luck/**, examples/ha-bridge/**, addon/**]
+    paths: [bot/**, examples/luck/**, examples/ha-bridge/**, examples/linked-roles/**, addon/**]
 permissions:
   contents: read
   packages: write
