@@ -24,7 +24,7 @@ class Ha:
             r = json.loads(await self.ws.recv())
             if r.get("id") == self.n:
                 if not r.get("success"):
-                    raise SystemExit(f"{method} {endpoint}: {r.get('error', {}).get('message', r)}")
+                    raise RuntimeError(f"{method} {endpoint}: {json.dumps(r.get('error', r))[:300]}")
                 return r.get("result")
 
 
@@ -48,14 +48,20 @@ async def main():
         repos = await ha.call("/store/repositories")
         if not any(r.get("source") == REPO for r in repos):
             await ha.call("/store/repositories", "post", {"repository": REPO})
-        await ha.call("/store/reload", "post")
+        try:
+            await ha.call("/store/reload", "post")
+        except RuntimeError as e:
+            print("предупреждение:", e)
         # 2. Установка или обновление до нужной версии (ждём, пока образ появится в каталоге)
         want = os.environ["ADDON_VERSION"]
         for _ in range(30):
             a = await find(ha)
             if a and a["version_latest"] == want:
                 break
-            await ha.call("/store/reload", "post")
+            try:
+                await ha.call("/store/reload", "post")
+            except RuntimeError as e:
+                print("предупреждение:", e)
             time.sleep(10)
         else:
             raise SystemExit(f"в каталоге нет версии {want}")
@@ -83,4 +89,7 @@ async def main():
             sys.exit("аддон не запустился: смотрите лог аддона в HA")
 
 
-asyncio.run(main())
+try:
+    asyncio.run(main())
+except RuntimeError as e:
+    sys.exit(str(e))
