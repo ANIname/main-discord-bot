@@ -16,7 +16,6 @@ pub const FLAG_EPHEMERAL: u64 = 1 << 6;
 pub const ID_AGAIN: &str = "luck:again";
 pub const ID_PROFILE: &str = "luck:profile";
 pub const ID_TOP: &str = "luck:top";
-pub const ID_STORIES: &str = "luck:stories";
 
 fn text(content: String) -> Value { json!({ "type": 10, "content": content }) }
 fn sep() -> Value { json!({ "type": 14, "divider": true, "spacing": 1 }) }
@@ -73,7 +72,7 @@ pub fn result_message(r: &PlayResult, mention: &str, avatar_url: &str, cooldown_
 }
 
 /// Профиль по кнопке: видно только нажавшему (ephemeral). Картинка-карточка приходит вложением `card.png`.
-pub fn profile_message(p: &Profile, mention: &str, with_card: bool) -> Value {
+pub fn profile_message(p: &Profile, mention: &str, with_card: bool, ephemeral: bool) -> Value {
     let mut parts = vec![
         text(format!("## 🎴 Профиль · {mention}\n**{}**, уровень {}", p.title(), p.level())),
     ];
@@ -85,9 +84,9 @@ pub fn profile_message(p: &Profile, mention: &str, with_card: bool) -> Value {
         "**Баланс** {}  ·  **Партий** {} ({}%)  ·  **Серия** 🔥 {}\nЛучший выигрыш **+{}**  ·  худший проигрыш **−{}**",
         p.points, p.plays, p.win_rate_percent(), p.win_streak, p.best_win, p.worst_loss
     )));
-    parts.push(json!({ "type": 1, "components": [button(3, "Сыграть", "🎲", ID_AGAIN, false), button(2, "Рейтинг", "🏆", ID_TOP, false), button(2, "Мои истории", "📜", ID_STORIES, false)] }));
+    parts.push(json!({ "type": 1, "components": [button(3, "Сыграть", "🎲", ID_AGAIN, false), button(2, "Рейтинг", "🏆", ID_TOP, false)] }));
     json!({
-        "flags": FLAG_IS_COMPONENTS_V2 | FLAG_EPHEMERAL,
+        "flags": if ephemeral { FLAG_IS_COMPONENTS_V2 | FLAG_EPHEMERAL } else { FLAG_IS_COMPONENTS_V2 },
         "allowed_mentions": { "parse": [] },
         "components": [{ "type": 17, "accent_color": 0x5865F2, "components": parts }]
     })
@@ -135,7 +134,8 @@ mod tests {
     #[tokio::test]
     async fn profile_is_ephemeral() {
         let r = play_once(6).await;
-        let m = profile_message(&r.applied.after, "<@1>", true);
+        let m = profile_message(&r.applied.after, "<@1>", true, true);
+        assert_eq!(profile_message(&r.applied.after, "<@1>", false, false)["flags"], FLAG_IS_COMPONENTS_V2);
         assert_eq!(m["flags"].as_u64().unwrap() & FLAG_EPHEMERAL, FLAG_EPHEMERAL);
     }
 }

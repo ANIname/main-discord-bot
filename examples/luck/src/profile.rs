@@ -49,7 +49,7 @@ impl Profile {
     }
 
     pub fn win_rate_percent(&self) -> u32 {
-        if self.plays == 0 { 0 } else { self.wins * 100 / self.plays }
+        (self.wins * 100).checked_div(self.plays).unwrap_or(0)
     }
 }
 

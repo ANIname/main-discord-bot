@@ -21,7 +21,7 @@ const GOLD: u32 = 0xFEE75C;
 const BLURPLE: u32 = 0x5865F2;
 
 pub fn bar(done: u64, total: u64, cells: usize) -> String {
-    let filled = if total == 0 { 0 } else { ((done * cells as u64) / total) as usize }.min(cells);
+    let filled = ((done * cells as u64).checked_div(total).unwrap_or(0) as usize).min(cells);
     format!("{}{}", "▰".repeat(filled), "▱".repeat(cells - filled))
 }
 
@@ -69,7 +69,7 @@ pub fn minimal_line(r: &PlayResult, mention: &str) -> String {
 pub fn profile_embed(p: &Profile, mention: &str) -> Embed {
     let (done, need) = p.level_progress();
     Embed {
-        title: format!("🎴 Профиль игрока"),
+        title: "🎴 Профиль игрока".to_string(),
         description: format!("{mention} · **{}** · уровень {}", p.title(), p.level()),
         color: BLURPLE,
         fields: vec![

@@ -2,6 +2,7 @@
 //! Архитектура и решения: docs/discord/ в репозитории HomeAssistant (ветка suvorov).
 
 mod announce;
+mod busy;
 mod config;
 mod daily;
 mod db;
@@ -19,7 +20,8 @@ use anyhow::Result;
 use luck::game::{Game, PlayInput};
 use luck::ledger::{Ledger, LedgerError};
 use luck::prompt::Lang;
-use luck::render::{Embed, leaderboard_embed, profile_embed, result_embed};
+use luck::render::{Embed, leaderboard_embed, minimal_line};
+use luck::{card, v2};
 use luck::story::HaikuTeller;
 use rest::{Rest, RestingTeller};
 use rand::SeedableRng;
@@ -94,6 +96,7 @@ struct Handler {
     welcome_channel: Option<u64>,
     rules_channel: Option<u64>,
     daily_started: Arc<std::sync::atomic::AtomicBool>,
+    busy: busy::Busy,
 }
 
 fn to_embed(e: &Embed) -> CreateEmbed {
@@ -106,6 +109,20 @@ fn to_embed(e: &Embed) -> CreateEmbed {
         c = c.field(&f.name, &f.value, f.inline);
     }
     c
+}
+
+/// Components V2 в serenity 0.12 нет как билдера: отправляем сырой JSON в редактирование ответа на interaction.
+/// Если есть файл, перечисляем его в `attachments`, иначе Discord его не прикрепит.
+async fn send_v2(http: &Http, token: &str, mut msg: serde_json::Value, files: Vec<CreateAttachment>) -> Result<()> {
+    if !files.is_empty() {
+        msg["attachments"] = serde_json::json!([{ "id": 0, "filename": "card.png" }]);
+    }
+    http.edit_original_interaction_response(token, &msg, files).await?;
+    Ok(())
+}
+
+fn cooldown_text(l: Lang, secs: u64) -> String {
+    format!("⏳ {} {secs} {}", tr(l, "Подожди ещё", "Зачекай ще", "Wait another"), tr(l, "с.", "с.", "s."))
 }
 
 fn can(perms: Option<Permissions>, need: Permissions) -> bool {
@@ -277,11 +294,13 @@ impl Handler {
                     let text = rest::tired_message(input.lang, &mut rng);
                     return reply(EditInteractionResponse::new().content(text)).await.map_err(Into::into);
                 }
+                let compact = self.busy.record(cmd.channel_id.get(), now());
                 match self.game.play(input, &mut rng).await {
-                    Ok(r) => reply(EditInteractionResponse::new().embed(to_embed(&result_embed(&r, &mention)))).await?,
-                    Err(LedgerError::Cooldown(s)) => {
-                        reply(EditInteractionResponse::new().content(format!("⏳ {} {s} {}", tr(l, "Подожди ещё", "Зачекай ще", "Wait another"), tr(l, "с.", "с.", "s.")))).await?
+                    Ok(r) if compact => {
+                        reply(EditInteractionResponse::new().content(minimal_line(&r, &mention)).allowed_mentions(CreateAllowedMentions::new())).await?
                     }
+                    Ok(r) => send_v2(&ctx.http, &cmd.token, v2::result_message(&r, &mention, &cmd.user.face(), 0), vec![]).await?,
+                    Err(LedgerError::Cooldown(s)) => reply(EditInteractionResponse::new().content(cooldown_text(l, s))).await?,
                 }
             }
             "profile" | PROFILE_MENU => {
@@ -295,9 +314,14 @@ impl Handler {
                     })
                     .or(cmd.data.target_id.map(|t| t.get()))
                     .unwrap_or(me);
-                let p = self.store.profile(target);
-                let e = profile_embed(&p, &format!("<@{target}>"));
-                reply(EditInteractionResponse::new().embed(to_embed(&e)).allowed_mentions(CreateAllowedMentions::new())).await?;
+                let name = cmd
+                    .data
+                    .resolved
+                    .users
+                    .get(&UserId::new(target))
+                    .map(|u| u.display_name().to_owned())
+                    .unwrap_or_else(|| cmd.user.display_name().to_owned());
+                self.send_profile(ctx, &cmd.token, target, &name, false).await?;
             }
             "top" => {
                 let top: Vec<_> = self.store.top(10).into_iter().map(|p| (p.clone(), format!("<@{}>", p.user_id))).collect();
@@ -424,9 +448,78 @@ impl Handler {
         Ok(purge::plan(&cands, now, count, author))
     }
 
+    /// Профиль как сообщение Components V2 с карточкой-картинкой. Карточка не обязательна: без шрифта или при ошибке рендера
+    /// профиль придёт без неё.
+    async fn send_profile(&self, ctx: &Context, token: &str, target: u64, name: &str, ephemeral: bool) -> Result<()> {
+        let p = self.store.profile(target);
+        let svg = card::profile_svg(&p, name);
+        let png = tokio::task::spawn_blocking(move || card::svg_to_png(&svg)).await?;
+        if let Err(e) = &png {
+            tracing::warn!("карточка профиля не нарисована: {e}");
+        }
+        let msg = v2::profile_message(&p, &format!("<@{target}>"), png.is_ok(), ephemeral);
+        let files = png.map(|b| vec![CreateAttachment::bytes(b, "card.png")]).unwrap_or_default();
+        send_v2(&ctx.http, token, msg, files).await
+    }
+
+    /// Кнопки под результатом «Удачи»: ещё раз, профиль, рейтинг.
+    async fn luck_button(&self, ctx: &Context, c: &ComponentInteraction, action: &str) -> Result<()> {
+        let l = lang_of(&c.locale);
+        let me = c.user.id.get();
+        match action {
+            "again" => {
+                if self.rest.is_resting(now()) {
+                    let text = rest::tired_message(l, &mut StdRng::from_os_rng());
+                    c.create_response(&ctx.http, CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().ephemeral(true).content(text))).await?;
+                    return Ok(());
+                }
+                let left = (self.store.profile(me).last_played_unix + luck::game::COOLDOWN_SECS).saturating_sub(now());
+                if left > 0 {
+                    c.create_response(&ctx.http, CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().ephemeral(true).content(cooldown_text(l, left)))).await?;
+                    return Ok(());
+                }
+                c.create_response(&ctx.http, CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new())).await?;
+                let input = PlayInput {
+                    user_id: me,
+                    interaction_id: c.id.to_string(),
+                    lang: l,
+                    language: luck::prompt::language_name(&c.locale),
+                    now: now(),
+                };
+                let compact = self.busy.record(c.channel_id.get(), now());
+                match self.game.play(input, &mut StdRng::from_os_rng()).await {
+                    Ok(r) if compact => {
+                        c.edit_response(&ctx.http, EditInteractionResponse::new().content(minimal_line(&r, &format!("<@{me}>"))).allowed_mentions(CreateAllowedMentions::new())).await?;
+                    }
+                    Ok(r) => send_v2(&ctx.http, &c.token, v2::result_message(&r, &format!("<@{me}>"), &c.user.face(), 0), vec![]).await?,
+                    Err(LedgerError::Cooldown(s)) => {
+                        c.edit_response(&ctx.http, EditInteractionResponse::new().content(cooldown_text(l, s))).await?;
+                    }
+                }
+            }
+            "profile" => {
+                c.create_response(&ctx.http, CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(true))).await?;
+                self.send_profile(ctx, &c.token, me, c.user.display_name(), true).await?;
+            }
+            "top" => {
+                c.create_response(&ctx.http, CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(true))).await?;
+                let top: Vec<_> = self.store.top(10).into_iter().map(|p| (p.clone(), format!("<@{}>", p.user_id))).collect();
+                let e = leaderboard_embed(&top);
+                c.edit_response(&ctx.http, EditInteractionResponse::new().embed(to_embed(&e)).allowed_mentions(CreateAllowedMentions::new())).await?;
+            }
+            _ => {
+                c.create_response(&ctx.http, CreateInteractionResponse::Acknowledge).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn component(&self, ctx: &Context, c: &ComponentInteraction) -> Result<()> {
         let l = lang_of(&c.locale);
         let parts: Vec<&str> = c.data.custom_id.split(':').collect();
+        if parts.first() == Some(&"luck") {
+            return self.luck_button(ctx, c, parts.get(1).copied().unwrap_or_default()).await;
+        }
         c.create_response(&ctx.http, CreateInteractionResponse::Acknowledge).await?;
         match parts.as_slice() {
             ["rps", owner, stake, hand] => {
@@ -573,6 +666,7 @@ impl Handler {
             welcome_channel: self.welcome_channel,
             rules_channel: self.rules_channel,
             daily_started: self.daily_started.clone(),
+            busy: self.busy.clone(),
         })
     }
 }
@@ -595,7 +689,7 @@ async fn main() -> Result<()> {
     if cfg.welcome_channel.is_some() {
         intents |= GatewayIntents::GUILD_MEMBERS;
     }
-    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default() };
+    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), busy: Default::default() };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();
     tokio::spawn(async move {

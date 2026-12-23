@@ -46,7 +46,7 @@ async fn main() {
     blocks.push(v2_preview::render(&msg, false));
     blocks.push(v2_preview::render(&cooling, false));
     let prof = game.ledger.profile(101);
-    let pm = v2::profile_message(&prof, "<@1>", true);
+    let pm = v2::profile_message(&prof, "<@1>", true, true);
     std::fs::write("out/v2_profile.json", serde_json::to_string_pretty(&pm).unwrap()).unwrap();
     let svg = card::profile_svg(&prof, "Вадим");
     std::fs::write("out/card.png", card::svg_to_png(&svg).unwrap()).unwrap();
