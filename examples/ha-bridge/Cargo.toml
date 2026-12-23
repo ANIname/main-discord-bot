@@ -1,7 +1,7 @@
 [package]
 name = "ha-bridge"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "Пример моста Discord и Home Assistant по MQTT (Rust)"
 publish = false
 
