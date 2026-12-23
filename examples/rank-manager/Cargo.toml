@@ -1,0 +1,17 @@
+[package]
+name = "rank-manager"
+version = "0.1.0"
+edition = "2024"
+description = "Пример: ранги ролями без 50 ботов (один клиент, диф, очередь с лимитами)"
+
+[workspace]
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time", "test-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
