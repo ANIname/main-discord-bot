@@ -2,7 +2,6 @@
 //! Архитектура и решения: docs/discord/ в репозитории HomeAssistant (ветка suvorov).
 
 mod announce;
-mod busy;
 mod demo;
 mod config;
 mod daily;
@@ -102,7 +101,6 @@ struct Handler {
     welcome_channel: Option<u64>,
     rules_channel: Option<u64>,
     daily_started: Arc<std::sync::atomic::AtomicBool>,
-    busy: busy::Busy,
     bridge: Option<Arc<Bridge>>,
 }
 
@@ -315,12 +313,8 @@ impl Handler {
                     let text = rest::tired_message(input.lang, &mut rng);
                     return reply(EditInteractionResponse::new().content(text)).await.map_err(Into::into);
                 }
-                let compact = self.busy.record(cmd.channel_id.get(), now());
                 match self.game.play(input, &mut rng).await {
-                    Ok(r) if compact => {
-                        reply(EditInteractionResponse::new().content(minimal_line(&r, &mention)).allowed_mentions(CreateAllowedMentions::new())).await?
-                    }
-                    Ok(r) => send_v2(&ctx.http, &cmd.token, v2::result_message(&r, &mention, &cmd.user.face(), 0), vec![]).await?,
+                    Ok(r) => reply(EditInteractionResponse::new().content(minimal_line(&r, &mention)).allowed_mentions(CreateAllowedMentions::new())).await?,
                     Err(LedgerError::Cooldown(s)) => reply(EditInteractionResponse::new().content(cooldown_text(l, s))).await?,
                 }
             }
@@ -587,12 +581,10 @@ impl Handler {
                     language: luck::prompt::language_name(&c.locale),
                     now: now(),
                 };
-                let compact = self.busy.record(c.channel_id.get(), now());
                 match self.game.play(input, &mut StdRng::from_os_rng()).await {
-                    Ok(r) if compact => {
+                    Ok(r) => {
                         c.edit_response(&ctx.http, EditInteractionResponse::new().content(minimal_line(&r, &format!("<@{me}>"))).allowed_mentions(CreateAllowedMentions::new())).await?;
                     }
-                    Ok(r) => send_v2(&ctx.http, &c.token, v2::result_message(&r, &format!("<@{me}>"), &c.user.face(), 0), vec![]).await?,
                     Err(LedgerError::Cooldown(s)) => {
                         c.edit_response(&ctx.http, EditInteractionResponse::new().content(cooldown_text(l, s))).await?;
                     }
@@ -804,7 +796,6 @@ impl Handler {
             welcome_channel: self.welcome_channel,
             rules_channel: self.rules_channel,
             daily_started: self.daily_started.clone(),
-            busy: self.busy.clone(),
             bridge: self.bridge.clone(),
         })
     }
@@ -839,7 +830,7 @@ async fn main() -> Result<()> {
     } else {
         tracing::info!("linked roles: выключены (нет lr_client_secret / lr_public_url / lr_application_id)");
     }
-    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), busy: Default::default(), bridge: bridge.clone() };
+    let handler = Handler { store, game, rest, guild: GuildId::new(cfg.guild), welcome_channel: cfg.welcome_channel, rules_channel: cfg.rules_channel, daily_started: Default::default(), bridge: bridge.clone() };
     let mut client = Client::builder(&cfg.token, intents).event_handler(handler).await?;
     let shard = client.shard_manager.clone();
     tokio::spawn(async move {
